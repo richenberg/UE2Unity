@@ -271,6 +271,10 @@ namespace UE2Unity.Editor.Import
                     : null;
                 if (avatar != null)
                 {
+                    // Unity caches the source avatar's skeleton in the clip's .meta and only refreshes it
+                    // when sourceAvatar changes. A stale cache (e.g. taken while the mesh was still in cm)
+                    // scales the hips translation away and the body sinks to the root: force a re-copy.
+                    mi.sourceAvatar = null;
                     mi.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
                     mi.sourceAvatar = avatar;
                 }
