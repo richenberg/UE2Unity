@@ -17,3 +17,9 @@ Formato: **ID - Decisão.** *Porquê.* Para mudar uma decisão, adicione uma nov
 - **D13 - Distribuição:** pacote UPM `com.metal.ue2unity`, com os scripts Python em `Tools~/`.
 - **D14 - UI em UI Toolkit, tema escuro fixo no estilo do editor do Rive.**
 - **D15 - Preview 3D de animação na janela fica para a v1.1.**
+- **D16 - Export via editor completo offscreen** (`UnrealEditor.exe -RenderOffscreen -ExecutePythonScript`), não commandlet. *Na 5.8, exportar SkeletalMesh para FBX dá assert (`MeshObject`) em commandlet/NullRHI.* O scan continua em commandlet (mais rápido).
+- **D17 - `bakeAxisConversion = true` em meshes e anims** (substitui parte de D11). *Sem isso o modelo ganha -90° em X e o root motion sai "para cima".*
+- **D18 - Mapeamento Humanoid automático da Unity** (o mapa do Mannequin fica como fallback). *Forçar o mapa por cima do automático produziu retarget de cabeça para baixo; o automático acerta os nomes do UE5.*
+- **D19 - Root Transform Rotation: Bake Into Pose, Based Upon Original, Offset 180°.** *Body Orientation varia por clip nos strafes; "Original" é consistente, e UE olha para +Y → Unity -Z, daí o offset.*
+- **D20 - Root motion: Automático / Sempre no lugar / Sempre root motion.** Altura e rotação são sempre baked; XZ é extraído (root motion) ou baked pelo centro de massa (no lugar).
+- **D21 - Saída espelha `/Game` direto em `Assets/UE2Unity/`** (sem subpasta do projeto).

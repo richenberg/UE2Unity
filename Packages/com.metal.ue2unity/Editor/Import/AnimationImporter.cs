@@ -26,7 +26,7 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
-        public const int ImporterVersion = 2;   // 2: bakeAxisConversion + root motion modes
+        public const int ImporterVersion = 5;   // 5: Unity auto humanoid mapping
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {
@@ -112,41 +112,41 @@ namespace UE2Unity.Editor.Import
         }
 
         /// <summary>
-        /// Unity's auto-mapper usually handles UE bone names, but we force the known
-        /// Mannequin mapping when the skeleton matches it, for deterministic results.
+        /// Unity's auto-mapper handles UE5 Mannequin names correctly (verified: an explicit map
+        /// built on top of it produced an upside-down retarget). Only when auto-mapping fails do
+        /// we fall back to the known Mannequin map.
         /// </summary>
         static void ApplyHumanMapIfNeeded(string meshPath, UE2UnitySettings s, ImportReport report)
         {
             if (s.defaultRig != RigMode.Humanoid) return;
             if (AssetImporter.GetAtPath(meshPath) is not ModelImporter mi) return;
 
-            var hd = mi.humanDescription;
-            var boneNames = new HashSet<string>((hd.skeleton ?? Array.Empty<SkeletonBone>()).Select(b => b.name));
-            var map = HumanBoneMap.UE5Mannequin.Where(kv => boneNames.Contains(kv.Value)).ToList();
-            if (map.Count < 15) // not a Mannequin-like skeleton: keep Unity's auto mapping
+            var av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
+            if (av != null && av.isValid && av.isHuman)
             {
-                var av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
-                report.Info(av != null && av.isHuman
-                    ? $"{Path.GetFileName(meshPath)}: esqueleto não-Mannequin, usando o mapeamento automático da Unity."
-                    : $"{Path.GetFileName(meshPath)}: Avatar Humanoid inválido — revise no Inspector ou use Generic.");
+                report.Info($"{Path.GetFileName(meshPath)}: Avatar Humanoid criado ({mi.humanDescription.human.Length} ossos).");
                 return;
             }
 
+            var hd = mi.humanDescription;
+            var boneNames = new HashSet<string>((hd.skeleton ?? Array.Empty<SkeletonBone>()).Select(b => b.name));
+            var map = HumanBoneMap.UE5Mannequin.Where(kv => boneNames.Contains(kv.Value)).ToList();
+            if (map.Count < 15)
+            {
+                report.Error($"{Path.GetFileName(meshPath)}: não foi possível criar um Avatar Humanoid — use rig Generic para este esqueleto.");
+                return;
+            }
             hd.human = map.Select(kv => new HumanBone
             {
                 humanName = kv.Key, boneName = kv.Value, limit = new HumanLimit { useDefaultValues = true },
             }).ToArray();
             mi.humanDescription = hd;
             mi.SaveAndReimport();
-
-            var avatar = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
-            if (avatar == null || !avatar.isValid || !avatar.isHuman)
-                report.Error($"{Path.GetFileName(meshPath)}: falha ao criar Avatar Humanoid.");
-            else
-                report.Info($"{Path.GetFileName(meshPath)}: Avatar Humanoid criado ({map.Count} ossos mapeados).");
+            av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
+            if (av == null || !av.isValid || !av.isHuman) report.Error($"{Path.GetFileName(meshPath)}: falha ao criar Avatar Humanoid.");
+            else report.Info($"{Path.GetFileName(meshPath)}: Avatar Humanoid criado pelo mapa do Mannequin ({map.Count} ossos).");
         }
     }
-
     /// <summary>Applies importer settings to FBX files being imported by AnimationImporter.</summary>
     public sealed class UE2UnityPostprocessor : AssetPostprocessor
     {
@@ -179,6 +179,7 @@ namespace UE2Unity.Editor.Import
                 mi.importAnimation = false;
                 mi.animationType = human ? ModelImporterAnimationType.Human : ModelImporterAnimationType.Generic;
                 mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                if (human) mi.humanDescription = new HumanDescription();   // let Unity auto-map
                 mi.importBlendShapes = true;
                 mi.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
             }
@@ -226,7 +227,10 @@ namespace UE2Unity.Editor.Import
             // Rotation and height are always baked into the pose (no drifting/flying);
             // horizontal motion is either extracted as root motion or removed (in place).
             clip.lockRootRotation = true;
+            // "Original" keeps directions consistent across strafes (Body Orientation drifts per clip).
+            // UE characters face +Y, which lands on Unity -Z after axis conversion: turn 180° to face +Z.
             clip.keepOriginalOrientation = true;
+            clip.rotationOffset = 180f;
             clip.lockRootHeightY = true;
             clip.keepOriginalPositionY = true;
             if (UsesRootMotion(a, s))
