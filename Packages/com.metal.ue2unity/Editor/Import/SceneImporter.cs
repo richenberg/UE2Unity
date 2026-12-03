@@ -332,7 +332,9 @@ namespace UE2Unity.Editor.Import
                 mat.SetColor("_SkyTint", tint);
                 mat.SetFloat("_AtmosphereThickness", Mathf.Clamp(atm.rayleighScale / UeDefaultRayleighScale, 0.05f, 5f));
                 var g = atm.groundAlbedo is { Length: 3 } ? new Color(atm.groundAlbedo[0], atm.groundAlbedo[1], atm.groundAlbedo[2]) : new Color(0.4f, 0.4f, 0.4f);
-                mat.SetColor("_GroundColor", g);
+                // UE's ground albedo only bounces light into the atmosphere; Unity draws _GroundColor as a
+                // visible lower hemisphere that also lights shadows from below. At full value it washes shadows out.
+                mat.SetColor("_GroundColor", g * 0.45f);
                 mat.SetFloat("_SunSize", 0.02f);
                 mat.SetFloat("_Exposure", 1.3f);
             }
@@ -409,6 +411,12 @@ namespace UE2Unity.Editor.Import
             {
                 case "Directional":
                     light.type = LightType.Directional;
+                    // Per-light (scene-only) shadow settings; the project's URP asset is left alone.
+                    var ld = go.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalLightData>() ?? go.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalLightData>();
+                    ld.softShadowQuality = UnityEngine.Rendering.Universal.SoftShadowQuality.High;
+                    ld.usePipelineSettings = false;
+                    light.shadowBias = 0.02f;         // pipeline default 0.05/0.35 detaches thin shadows (straps, fingers)
+                    light.shadowNormalBias = 0.15f;
                     // UE lux used as-is: absolute brightness is set afterwards by the auto exposure match.
                     light.intensity = Mathf.Clamp(l.intensity, 0.05f, 100f);
                     break;
