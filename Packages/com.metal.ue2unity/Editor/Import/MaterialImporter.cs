@@ -62,9 +62,13 @@ namespace UE2Unity.Editor.Import
         {
             var slots = new Dictionary<Slot, ManifestAsset>();
             var unclassified = new List<ManifestAsset>();
+            ManifestAsset tintMask = null;
             foreach (var t in a.textures ?? new List<MatTexture>())
             {
                 if (t.texture == null || !texByPath.TryGetValue(t.texture, out var tex)) continue;
+                // Secondary layers (patterns, decals, detail maps) must not steal the main slots.
+                if (Has(t.name, "pattern", "detail", "logo", "decal", "overlay")) continue;
+                if (Has(t.name, "tintmask", "colormask", "idmask", "colorid")) { tintMask ??= tex; continue; }
                 var slot = Classify(t.name, tex);
                 if (slot == Slot.None) { unclassified.Add(tex); continue; }
                 slots.TryAdd(slot, tex);
@@ -79,7 +83,13 @@ namespace UE2Unity.Editor.Import
                 t != null && unityPathOf.TryGetValue(t.uePath, out var p) ? AssetDatabase.LoadAssetAtPath<Texture2D>(p) : null;
 
             // Base color
-            if (slots.TryGetValue(Slot.BaseColor, out var bc)) mat.SetTexture("_BaseMap", Load(bc));
+            if (slots.TryGetValue(Slot.BaseColor, out var bc))
+            {
+                // Tint-mask materials (ID map + one color per channel): bake the tint into the albedo.
+                var baked = tintMask != null ? BakeTint(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", bc, tintMask, a) : null;
+                mat.SetTexture("_BaseMap", baked ?? Load(bc));
+                if (baked != null) report.Info($"{a.name}: tint mask baked into the base color.");
+            }
             var tint = a.vectors?.FirstOrDefault(v => Has(v.name, "basecolor", "base color", "albedo", "tint", "diffuse", "surfacecolor") || v.name.ToLowerInvariant() == "color");
             if (tint?.value is { Length: >= 3 })
                 mat.SetColor("_BaseColor", new Color(tint.value[0], tint.value[1], tint.value[2], 1f));
@@ -166,8 +176,8 @@ namespace UE2Unity.Editor.Import
         static bool Has(string s, params string[] keys)
         {
             if (string.IsNullOrEmpty(s)) return false;
-            var l = s.ToLowerInvariant().Replace("_", "");
-            return keys.Any(k => l.Contains(k.Replace("_", "")));
+            var l = s.ToLowerInvariant().Replace("_", "").Replace(" ", "");
+            return keys.Any(k => l.Contains(k.Replace("_", "").Replace(" ", "")));
         }
 
         static float Scalar(ManifestAsset a, float def, params string[] keys)
@@ -253,6 +263,44 @@ namespace UE2Unity.Editor.Import
             return WriteLinear(path, w, h, px, true);
         }
 
+        static MatVector ChannelColor(ManifestAsset a, string ch) =>
+            a.vectors?.FirstOrDefault(v => v.value is { Length: >= 3 } && v.name != null &&
+                (v.name.Trim() == ch || v.name.StartsWith(ch + ":") || v.name.StartsWith(ch + " :")));
+
+        /// <summary>albedo * Σ(mask weight × channel color). Y/M/C are the two-channel overlaps (R+G, R+B, G+B).</summary>
+        static Texture2D BakeTint(string stagingDir, string path, ManifestAsset albedo, ManifestAsset mask, ManifestAsset a)
+        {
+            var names = new[] { "R", "G", "B", "A", "Y", "M", "C" };
+            var cols = names.Select(n => ChannelColor(a, n)).ToArray();
+            if (cols.Count(c => c != null) < 2) return null;   // not a tint-mask material we understand
+            var gamma = cols.Select(c => c == null ? (Color?)null
+                // Alpha is the blend strength ("Tint (RGB) / Blend (A)"): 0 leaves the albedo untouched.
+                : Color.Lerp(Color.white, new Color(Mathf.LinearToGammaSpace(c.value[0]), Mathf.LinearToGammaSpace(c.value[1]), Mathf.LinearToGammaSpace(c.value[2])),
+                    c.value.Length >= 4 ? Mathf.Clamp01(c.value[3]) : 1f)).ToArray();
+
+            var d = ReadSource(stagingDir, albedo);
+            var mk = ReadSource(stagingDir, mask);
+            if (d == null || mk == null) return null;
+            int w = d.width, h = d.height;
+            var px = new Color32[w * h];
+            var src = d.GetPixels32();
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var m = mk.GetPixelBilinear((x + 0.5f) / w, (y + 0.5f) / h);
+                float wy = Mathf.Min(m.r, m.g), wm = Mathf.Min(m.r, m.b), wc = Mathf.Min(m.g, m.b);
+                if (gamma[4] == null) wy = 0; if (gamma[5] == null) wm = 0; if (gamma[6] == null) wc = 0;
+                var wts = new[] { Mathf.Max(0, m.r - wy - wm), Mathf.Max(0, m.g - wy - wc), Mathf.Max(0, m.b - wm - wc), gamma[3] != null ? m.a : 0f, wy, wm, wc };
+                Color tint = Color.black; float sum = 0;
+                for (int i = 0; i < 7; i++) if (gamma[i] != null && wts[i] > 0) { tint += gamma[i].Value * wts[i]; sum += wts[i]; }
+                if (sum < 1f) tint += Color.white * (1f - sum); else tint /= sum;
+                var s = src[y * w + x];
+                px[y * w + x] = new Color32((byte)(s.r * tint.r), (byte)(s.g * tint.g), (byte)(s.b * tint.b), s.a);
+            }
+            UnityEngine.Object.DestroyImmediate(d); UnityEngine.Object.DestroyImmediate(mk);
+            return WriteLinear(path, w, h, px, true, srgb: true);
+        }
+
         static Texture2D ExtractChannel(string stagingDir, string path, ManifestAsset src, int channel)
         {
             var t = ReadSource(stagingDir, src);
@@ -269,7 +317,7 @@ namespace UE2Unity.Editor.Import
             return WriteLinear(path, w, h, px, false);
         }
 
-        static Texture2D WriteLinear(string path, int w, int h, Color32[] px, bool alpha)
+        static Texture2D WriteLinear(string path, int w, int h, Color32[] px, bool alpha, bool srgb = false)
         {
             var o = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
             o.SetPixels32(px);
@@ -278,7 +326,7 @@ namespace UE2Unity.Editor.Import
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
             if (AssetImporter.GetAtPath(path) is TextureImporter ti)
             {
-                ti.sRGBTexture = false;
+                ti.sRGBTexture = srgb;
                 ti.alphaSource = alpha ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
                 ti.SaveAndReimport();
             }

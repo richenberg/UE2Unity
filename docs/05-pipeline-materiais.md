@@ -47,3 +47,7 @@ Comparativo lado a lado entre Unreal e Unity, com iluminação equivalente (dire
 ### Colisão (2026-12-03)
 - **Como funciona:** os static meshes exportam a colisão simples como nós `UCX_<mesh>`. No import, cada `UCX_` vira um `MeshCollider` convexo e perde o renderer.
 - **Testado com:** SM_Door, SM_Cube, SM_Ramp e SM_Cylinder. Cada um ficou com 1 collider do tamanho do mesh.
+### Paladin RPG Set (Polyphoria), 2026-12-03
+- 2 personagens, 11 materiais e 46 assets. Avatares Humanoid válidos.
+- O master `M_Base_Complex_Master` usa uma máscara ID com 7 cores. O tint é assado por material: as variantes vermelha e azul/dourada saem diferentes.
+- Bug corrigido: `LogoTexture` (`T_UE_Logo_M`) era lida como mapa metálico por causa do sufixo `_M`.
