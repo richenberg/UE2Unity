@@ -327,13 +327,49 @@ def _xform(t):
     return {"pos": vec(t.translation), "rot": [q.x, q.y, q.z, q.w], "scale": vec(t.scale3d)}
 
 
+def _lin(c):
+    """LinearColor -> [r, g, b]."""
+    return [round(c.r, 5), round(c.g, 5), round(c.b, 5)] if c is not None and hasattr(c, "r") else None
+
+
+def _srgb(c):
+    """Color (0-255, sRGB) -> [r, g, b] 0-1."""
+    if c is None:
+        return None
+    return [c.r / 255.0, c.g / 255.0, c.b / 255.0] if isinstance(c.r, int) else _lin(c)
+
+
 def level_metadata(world_pkg):
     """Loads the level and lists mesh components (incl. instances) and lights in world space."""
     unreal.EditorLoadingAndSavingUtils.load_map(world_pkg)
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
     out, lights, texts = [], [], []
+    env = {}
     for a in actors:
         label = a.get_actor_label()
+        # Sky / fog (no Unity URP equivalent; the importer approximates them)
+        for sc in a.get_components_by_class(unreal.SkyAtmosphereComponent):
+            env["atmosphere"] = {
+                "rayleighScale": float(getp(sc, "rayleigh_scattering_scale", 0.0331)),
+                "rayleigh": _lin(getp(sc, "rayleigh_scattering")),
+                "rayleighHeightKm": float(getp(sc, "rayleigh_exponential_distribution", 8.0)),
+                "mieScale": float(getp(sc, "mie_scattering_scale", 0.003996)),
+                "mieAbsorptionScale": float(getp(sc, "mie_absorption_scale", 0.000444)),
+                "mieHeightKm": float(getp(sc, "mie_exponential_distribution", 1.2)),
+                "mieAnisotropy": float(getp(sc, "mie_anisotropy", 0.8)),
+                "groundAlbedo": _srgb(getp(sc, "ground_albedo")),
+                "heightKm": float(getp(sc, "atmosphere_height", 60.0)),
+            }
+        for fc in a.get_components_by_class(unreal.ExponentialHeightFogComponent):
+            env["fog"] = {
+                "density": float(getp(fc, "fog_density", 0.02)),
+                "heightFalloff": float(getp(fc, "fog_height_falloff", 0.2)),
+                "color": _lin(getp(fc, "fog_inscattering_luminance") or getp(fc, "fog_inscattering_color")),
+                "startDistance": float(getp(fc, "start_distance", 0.0)),
+                "height": float(fc.get_world_location().z),
+            }
+        if a.get_components_by_class(unreal.VolumetricCloudComponent):
+            env["volumetricClouds"] = True
         # Lights
         for lc in a.get_components_by_class(unreal.LightComponentBase):
             kind = {"DirectionalLightComponent": "Directional", "PointLightComponent": "Point", "SpotLightComponent": "Spot",
@@ -346,6 +382,10 @@ def level_metadata(world_pkg):
             L.update(_xform(lc.get_world_transform()))
             if kind in ("Point", "Spot"):
                 L["range"] = float(getp(lc, "attenuation_radius", 1000.0))
+            if kind == "Directional":
+                L["atmosphereSun"] = bool(getp(lc, "atmosphere_sun_light", True))
+            if kind == "Sky":
+                L["realTimeCapture"] = bool(getp(lc, "real_time_capture", False))
             if kind == "Spot":
                 L["angle"] = float(getp(lc, "outer_cone_angle", 44.0)) * 2
             lights.append(L)
@@ -386,7 +426,7 @@ def level_metadata(world_pkg):
                     origin, _ext, _r = unreal.SystemLibrary.get_component_bounds(c)
                     e["boundsCenter"] = vec(origin)
                 out.append(e)
-    return {"actors": out, "lights": lights, "texts": texts}
+    return {"actors": out, "lights": lights, "texts": texts, "environment": env}
 
 
 def blendspace_metadata(bs, is_1d):

@@ -73,6 +73,7 @@ namespace UE2Unity.Editor.Model
         public List<SceneActor> actors = new();
         public List<SceneLight> lights = new();
         public List<SceneText> texts = new();
+        public SceneEnvironment environment;
 
         // Material extras
         public List<ColorConst> constColors = new();
@@ -104,6 +105,32 @@ namespace UE2Unity.Editor.Model
         public string name, type;
         public float intensity, range, angle;
         public float[] color, pos, rot, scale;
+        public bool atmosphereSun, realTimeCapture;
+    }
+
+    /// <summary>Sky / fog settings of a level. JsonUtility fills absent objects with defaults, so check Present.</summary>
+    [Serializable]
+    public sealed class SceneEnvironment
+    {
+        public SceneAtmosphere atmosphere;
+        public SceneFog fog;
+        public bool volumetricClouds;
+    }
+
+    [Serializable]
+    public sealed class SceneAtmosphere
+    {
+        public float rayleighScale, rayleighHeightKm, mieScale, mieAbsorptionScale, mieHeightKm, mieAnisotropy, heightKm;
+        public float[] rayleigh, groundAlbedo;
+        public bool Present => rayleighScale > 0;
+    }
+
+    [Serializable]
+    public sealed class SceneFog
+    {
+        public float density, heightFalloff, startDistance, height;
+        public float[] color;
+        public bool Present => density > 0;
     }
 
     [Serializable] public sealed class MaterialSlot { public string slot; public string material; public string materialName; }

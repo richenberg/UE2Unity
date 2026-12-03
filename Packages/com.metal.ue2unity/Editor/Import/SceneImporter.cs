@@ -84,10 +84,14 @@ namespace UE2Unity.Editor.Import
                     var prevActive = SceneManager.GetActiveScene();
                     SceneManager.SetActiveScene(scene);   // RenderSettings belong to the active scene
                     foreach (var l in w.lights ?? new List<SceneLight>()) AddLight(l, root.transform);
-                    if (w.lights?.Any(l => l.type == "Sky") == true) SetSky(dst.Substring(0, dst.Length - 6) + "_Sky.mat");
+                    var env = w.environment;
+                    if (w.lights?.Any(l => l.type == "Sky") == true || env?.atmosphere?.Present == true)
+                        SetSky(dst.Substring(0, dst.Length - 6) + "_Sky.mat", env?.atmosphere);
+                    if (env?.atmosphere?.Present == true) TintSunByAtmosphere(root.transform, w.lights, env.atmosphere);
+                    SetFog(env?.fog);
                     var probe = AddReflectionProbe(root.transform);
                     // Rendering only works once the import has finished, so meter afterwards.
-                    pendingProfile?.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true).postExposure.Override(0f);
+                    if (pendingProfile != null && pendingProfile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var caPre)) caPre.postExposure.Override(0f);
                     if (probe != null) { var at = probe.transform.position; var name = w.name; var path = dst; MeterLater(path, at, name, 0, true); }
                     if (prevActive.IsValid() && prevActive != scene && prevActive.isLoaded) SceneManager.SetActiveScene(prevActive);
                     foreach (var tx in w.texts ?? new List<SceneText>()) AddText(tx, root.transform);
@@ -177,11 +181,18 @@ namespace UE2Unity.Editor.Import
             var profile = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
             var tm = profile.Add<UnityEngine.Rendering.Universal.Tonemapping>(true);
             tm.mode.Override(UnityEngine.Rendering.Universal.TonemappingMode.ACES);
+            // URP's ACES is harsher than UE's filmic curve (UE fits ACES but with a softer toe/shoulder).
+            // Matched by eye against UE on Paladin_overview.
+            var ca = profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true);
+            ca.contrast.Override(UeFilmicContrast);
             vol.sharedProfile = profile;
             pendingProfile = profile;
         }
 
         static UnityEngine.Rendering.VolumeProfile pendingProfile;
+        const float UeFilmicContrast = -28f;
+        // UE meters to ~18% grey and then applies its exposure compensation; calibrated against UE.
+        const float ExposureBiasEv = 1f;
 
         /// <summary>UE metals reflect the level around them (Lumen / captured sky). Without a probe Unity
         /// reflects the bare skybox, whose dark lower half makes polished armor look black.</summary>
@@ -280,7 +291,7 @@ namespace UE2Unity.Editor.Import
                 for (int i = lo; i < hi; i++) sum += System.Math.Log(Mathf.Max(lum[i], 1e-4f));
                 float avg = (float)System.Math.Exp(sum / (hi - lo));
                 if (avg < 2e-4f) { if (last) report.Info($"{level}: exposure probe rendered black; exposure left at 0 EV."); return last; }
-                float ev = Mathf.Clamp(Mathf.Log(0.18f / avg, 2), -4f, 6f);
+                float ev = Mathf.Clamp(Mathf.Log(0.18f / avg, 2) + ExposureBiasEv, -4f, 6f);
                 if (!profile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var ca)) ca = profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true);
                 ca.postExposure.Override(ev);
                 report.Info($"{level}: auto exposure matched (avg luminance {avg:F3} -> {ev:+0.0;-0.0} EV).");
@@ -294,8 +305,16 @@ namespace UE2Unity.Editor.Import
             }
         }
 
-        /// <summary>UE SkyLight captures a bright, neutral environment; Unity's default skybox has a dark ground.</summary>
-        static void SetSky(string path)
+        static readonly Vector3 UeDefaultRayleigh = new(0.175287f, 0.409607f, 1f);
+        const float UeDefaultRayleighScale = 0.0331f;
+
+        /// <summary>
+        /// UE SkyAtmosphere has no URP counterpart. Unity's procedural sky is also a Rayleigh/Mie model, so
+        /// drive it from the UE coefficients: tint from the Rayleigh colour relative to UE's default (Unity's
+        /// 0.5 grey tint is the earth-like default), thickness from the scattering scale, ground from the albedo.
+        /// Without an atmosphere (plain SkyLight) use a neutral sky with a light ground.
+        /// </summary>
+        static void SetSky(string path, SceneAtmosphere atm)
         {
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null)
@@ -303,14 +322,71 @@ namespace UE2Unity.Editor.Import
                 mat = new Material(Shader.Find("Skybox/Procedural"));
                 AssetDatabase.CreateAsset(mat, path);
             }
-            mat.SetColor("_GroundColor", new Color(0.45f, 0.45f, 0.45f));
-            mat.SetColor("_SkyTint", new Color(0.5f, 0.55f, 0.6f));
-            mat.SetFloat("_AtmosphereThickness", 0.8f);
-            mat.SetFloat("_Exposure", 1.1f);
+            if (atm != null && atm.Present)
+            {
+                var r = atm.rayleigh is { Length: 3 } ? new Vector3(atm.rayleigh[0], atm.rayleigh[1], atm.rayleigh[2]) : UeDefaultRayleigh;
+                // Unity's tint shifts the scattering wavelengths: more tint in a channel = more of that colour.
+                var tint = new Color(0.5f * r.x / UeDefaultRayleigh.x, 0.5f * r.y / UeDefaultRayleigh.y, 0.5f * r.z / UeDefaultRayleigh.z);
+                float m = Mathf.Max(tint.r, tint.g, tint.b);
+                if (m > 1) tint /= m;
+                mat.SetColor("_SkyTint", tint);
+                mat.SetFloat("_AtmosphereThickness", Mathf.Clamp(atm.rayleighScale / UeDefaultRayleighScale, 0.05f, 5f));
+                var g = atm.groundAlbedo is { Length: 3 } ? new Color(atm.groundAlbedo[0], atm.groundAlbedo[1], atm.groundAlbedo[2]) : new Color(0.4f, 0.4f, 0.4f);
+                mat.SetColor("_GroundColor", g);
+                mat.SetFloat("_SunSize", 0.02f);
+                mat.SetFloat("_Exposure", 1.3f);
+            }
+            else
+            {
+                mat.SetColor("_GroundColor", new Color(0.45f, 0.45f, 0.45f));
+                mat.SetColor("_SkyTint", new Color(0.5f, 0.55f, 0.6f));
+                mat.SetFloat("_AtmosphereThickness", 0.8f);
+                mat.SetFloat("_Exposure", 1.1f);
+            }
             EditorUtility.SetDirty(mat);
             RenderSettings.skybox = mat;
             RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Skybox;
             DynamicGI.UpdateEnvironment();
+        }
+
+        /// <summary>
+        /// A UE "atmosphere sun light" is dimmed and reddened by the atmosphere it passes through (the light's
+        /// intensity is the value above the atmosphere). Apply the same transmittance: optical depth of
+        /// Rayleigh + Mie along the sun path, using the Kasten-Young air mass for the sun's elevation.
+        /// </summary>
+        static void TintSunByAtmosphere(Transform root, List<SceneLight> lights, SceneAtmosphere atm)
+        {
+            foreach (var light in root.GetComponentsInChildren<Light>())
+            {
+                if (light.type != LightType.Directional) continue;
+                var src = lights?.FirstOrDefault(l => l.name == light.name);
+                if (src != null && !src.atmosphereSun) continue;
+                float elev = Mathf.Asin(Mathf.Clamp(-light.transform.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
+                float zen = 90f - Mathf.Max(elev, 0f);
+                float airMass = 1f / (Mathf.Cos(zen * Mathf.Deg2Rad) + 0.50572f * Mathf.Pow(Mathf.Max(96.07995f - zen, 0.01f), -1.6364f));
+                var r = atm.rayleigh is { Length: 3 } ? new Vector3(atm.rayleigh[0], atm.rayleigh[1], atm.rayleigh[2]) : UeDefaultRayleigh;
+                float mie = (atm.mieScale + atm.mieAbsorptionScale) * atm.mieHeightKm;
+                Color t = Color.white;
+                for (int c = 0; c < 3; c++)
+                    t[c] = Mathf.Exp(-(atm.rayleighScale * r[c] * atm.rayleighHeightKm + mie) * airMass);
+                light.color *= t;
+            }
+        }
+
+        /// <summary>ExponentialHeightFog -> Unity exponential distance fog (no height falloff in URP's built-in fog).</summary>
+        static void SetFog(SceneFog fog)
+        {
+            RenderSettings.fog = fog != null && fog.Present;
+            if (!RenderSettings.fog) return;
+            RenderSettings.fogMode = FogMode.Exponential;
+            // UE's fog density is per 1000 world units (cm) at the fog height, i.e. per 10 m.
+            // Density falls off with height above the fog actor: d * exp(-falloff * dh / 1000 cm). Take it at
+            // eye height (~1.7 m above world origin), where the camera usually is.
+            float dh = 170f - fog.height;
+            RenderSettings.fogDensity = fog.density * Mathf.Exp(-fog.heightFalloff * dh / 1000f) / 10f;
+            var c = fog.color is { Length: 3 } && fog.color.Max() > 0 ? new Color(fog.color[0], fog.color[1], fog.color[2]) : new Color(0.45f, 0.64f, 1f);
+            float m = Mathf.Max(c.r, c.g, c.b);
+            RenderSettings.fogColor = m > 1 ? c / m : c;
         }
 
         static void AddLight(SceneLight l, Transform parent)
@@ -333,7 +409,8 @@ namespace UE2Unity.Editor.Import
             {
                 case "Directional":
                     light.type = LightType.Directional;
-                    light.intensity = Mathf.Clamp(l.intensity * 0.2f, 0.2f, 5f);   // UE lux -> Unity (approx., with ACES below)
+                    // UE lux used as-is: absolute brightness is set afterwards by the auto exposure match.
+                    light.intensity = Mathf.Clamp(l.intensity, 0.05f, 100f);
                     break;
                 case "Spot":
                     light.type = LightType.Spot;
