@@ -81,6 +81,7 @@ namespace UE2Unity.Editor.Import
                     }
 
                     AddPostProcess(root.transform);
+                    AddPipelineOverride(root.transform, outRoot, report);
                     var prevActive = SceneManager.GetActiveScene();
                     SceneManager.SetActiveScene(scene);   // RenderSettings belong to the active scene
                     foreach (var l in w.lights ?? new List<SceneLight>()) AddLight(l, root.transform);
@@ -187,6 +188,66 @@ namespace UE2Unity.Editor.Import
             ca.contrast.Override(UeFilmicContrast);
             vol.sharedProfile = profile;
             pendingProfile = profile;
+        }
+
+        /// <summary>
+        /// Converted levels render with their own copy of the project's URP asset (4 cascades, longer shadow
+        /// distance, stronger SSAO, closer to UE's shadows and AO), swapped in only while the scene is loaded.
+        /// The project's own pipeline assets are never modified.
+        /// </summary>
+        static void AddPipelineOverride(Transform root, string outRoot, ImportReport report)
+        {
+            var asset = EnsurePipelineAsset(outRoot, report);
+            if (asset == null) return;
+            var go = new GameObject("RenderQuality (UE2Unity)");
+            go.transform.SetParent(root, false);
+            go.AddComponent<UE2UnityPipelineOverride>().pipeline = asset;
+        }
+
+        static UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset EnsurePipelineAsset(string outRoot, ImportReport report)
+        {
+            const string Name = "UE2Unity_RPAsset";
+            var dir = $"{outRoot}/Rendering";
+            var path = $"{dir}/{Name}.asset";
+            var existing = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset>(path);
+            if (existing != null) return existing;   // user tweaks to it are kept
+
+            var src = (UE2UnityPipelineOverride.Original ?? UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline)
+                      as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
+            if (src == null) { report.Info("No URP asset in use; render quality override skipped."); return null; }
+            Directory.CreateDirectory(dir);
+            AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(src), path);
+            var dst = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset>(path);
+
+            // Own copy of the renderer too, so the SSAO change stays out of the project's renderer.
+            var so = new SerializedObject(dst);
+            var list = so.FindProperty("m_RendererDataList");
+            for (int i = 0; i < list.arraySize; i++)
+            {
+                var rd = list.GetArrayElementAtIndex(i).objectReferenceValue;
+                if (rd == null) continue;
+                var rdPath = $"{dir}/{Name}_Renderer{(i == 0 ? "" : "_" + i)}.asset";
+                AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(rd), rdPath);
+                var copy = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.ScriptableRendererData>(rdPath);
+                list.GetArrayElementAtIndex(i).objectReferenceValue = copy;
+                foreach (var f in copy.rendererFeatures.Where(f => f != null && f.GetType().Name == "ScreenSpaceAmbientOcclusion"))
+                {
+                    var fo = new SerializedObject(f);
+                    void SetF(string n, float v) { var p = fo.FindProperty("m_Settings." + n); if (p != null) p.floatValue = v; }
+                    SetF("Intensity", 2.5f);
+                    SetF("Radius", 0.8f);
+                    SetF("DirectLightingStrength", 0.6f);
+                    fo.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+            so.ApplyModifiedPropertiesWithoutUndo();
+            dst.shadowCascadeCount = 4;
+            dst.shadowDistance = 60f;
+            dst.cascade4Split = new Vector3(0.067f, 0.2f, 0.467f);   // ~4 m / 12 m / 28 m / 60 m
+            EditorUtility.SetDirty(dst);
+            AssetDatabase.SaveAssets();
+            report.Info($"Created {path} (copy of {src.name}: 4 shadow cascades, 60 m, stronger SSAO), used only by converted levels.");
+            return dst;
         }
 
         static UnityEngine.Rendering.VolumeProfile pendingProfile;
