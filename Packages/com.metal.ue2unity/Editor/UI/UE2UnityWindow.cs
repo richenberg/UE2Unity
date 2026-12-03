@@ -24,6 +24,9 @@ namespace UE2Unity.Editor.UI
         string _registryFor;          // uproject the registry belongs to
         UnrealProcess _proc;
         bool _scanning;
+        bool _converting;
+        string _convertStatus;
+        Import.ImportReport _lastReport;
 
         VisualElement _steps, _body;
         Label _footerInfo;
@@ -143,9 +146,10 @@ namespace UE2Unity.Editor.UI
                     _next.SetEnabled(true);
                     break;
                 case 3:
-                    _footerInfo.text = "A conversão chega na Fase 1b";
-                    _next.text = "Converter";
-                    _next.SetEnabled(false);
+                    _footerInfo.text = _converting ? _convertStatus : _lastReport != null ? "Conversão concluída" : $"{_tree.Checked.Count} assets";
+                    _next.text = _converting ? "Convertendo…" : _lastReport != null ? "Converter de novo" : "Converter";
+                    _next.SetEnabled(!_converting && _tree.Checked.Count > 0);
+                    _back.SetEnabled(!_converting);
                     break;
             }
         }
@@ -400,7 +404,8 @@ namespace UE2Unity.Editor.UI
 
         void RenderConvert()
         {
-            _body.Add(Text("Pronto para converter", "ue-title"));
+            if (_lastReport != null && !_converting) { RenderReport(); return; }
+            _body.Add(Text(_converting ? "Convertendo…" : "Pronto para converter", "ue-title"));
             _body.Add(Text($"{_registry?.project} → {S.outputRoot}/{_registry?.project}", "ue-subtitle"));
             var pane = Div("ue-pane", "ue-pane--side"); pane.style.width = StyleKeyword.Auto; pane.style.maxWidth = 560;
             foreach (var g in _tree.CheckedAssets.GroupBy(a => a.type).OrderByDescending(g => g.Count()))
@@ -418,7 +423,89 @@ namespace UE2Unity.Editor.UI
             _body.Add(LogBox(false));
         }
 
-        void Convert() => AddLog(LogLevel.Warning, "Conversão chega na Fase 1b.");
+        void RenderReport()
+        {
+            var r = _lastReport;
+            _body.Add(Text(r.Failed == 0 ? "Conversão concluída" : "Conversão concluída com erros", "ue-title"));
+            _body.Add(Text(r.OutputFolder, "ue-subtitle"));
+
+            var pane = Div("ue-pane", "ue-pane--side"); pane.style.width = StyleKeyword.Auto; pane.style.maxWidth = 560;
+            pane.Add(Stat("Criados", r.Created)); pane.Add(Stat("Atualizados", r.Updated));
+            pane.Add(Stat("Sem mudanças", r.Unchanged)); pane.Add(Stat("Protegidos (editados na Unity)", r.Protected));
+            pane.Add(Stat("Erros", r.Failed));
+            pane.Add(Div("ue-hr"));
+            var show = Btn("Mostrar no Project", () =>
+            {
+                var folder = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(r.OutputFolder);
+                if (folder) { EditorGUIUtility.PingObject(folder); Selection.activeObject = folder; }
+            }, "ue-btn--small");
+            show.style.marginLeft = 0; show.style.alignSelf = Align.FlexStart;
+            pane.Add(show);
+            _body.Add(pane);
+
+            foreach (var (err, msg) in r.Messages) _log.Add((err ? LogLevel.Error : LogLevel.Info, msg, false));
+            r.Messages.Clear();
+            _body.Add(LogBox(false));
+        }
+
+        static VisualElement Stat(string k, int v)
+        {
+            var row = Div("ue-stat");
+            row.Add(Text(k, "ue-stat-key")); row.Add(Text(v.ToString(), "ue-stat-val"));
+            return row;
+        }
+
+        async void Convert()
+        {
+            var info = ProjectInfo(S.uprojectPath);
+            if (info == null || !info.EngineFound || _registry == null) return;
+
+            var assets = _tree.Checked.ToList();
+            var stage = Path.Combine(StagingDir, _registry.project);
+            Directory.CreateDirectory(stage);
+            var selPath = Path.Combine(stage, "selection.json");
+            File.WriteAllText(selPath, JsonUtility.ToJson(new SelectionFile { assets = assets, includeDependencies = S.includeDependencies }, true));
+
+            _converting = true; _lastReport = null; _log.Clear();
+            _convertStatus = "Exportando da Unreal…";
+            Go(3);
+            var started = DateTime.Now;
+            try
+            {
+                _proc = new UnrealProcess();
+                _proc.Log += (l, m) =>
+                {
+                    if (m.StartsWith("progress ")) { _convertStatus = "Exportando " + m.Substring(9).Split(' ')[0]; UpdateFooter(); }
+                    AddLog(l, m);
+                };
+                var script = Path.GetFullPath(PackageRoot + "/Tools~/ue/export.py");
+                var code = await _proc.RunEditorPythonAsync(info.EngineRoot, info.Path, script,
+                    new Dictionary<string, string> { ["UE2UNITY_IN"] = selPath, ["UE2UNITY_OUT"] = stage },
+                    Path.Combine(stage, "export.log"));
+
+                var manifestPath = Path.Combine(stage, "manifest.json");
+                if (!File.Exists(manifestPath)) { AddLog(LogLevel.Error, $"A Unreal terminou (código {code}) sem gerar manifest.json."); return; }
+                var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(manifestPath));
+                AddLog(LogLevel.Info, $"Export concluído em {(DateTime.Now - started).TotalSeconds:0}s. Importando na Unity…");
+
+                _convertStatus = "Importando na Unity…"; UpdateFooter();
+                try
+                {
+                    _lastReport = Import.AnimationImporter.Import(stage, manifest, S,
+                        (p, label) => EditorUtility.DisplayProgressBar("UE2Unity", $"Importando {label}…", p));
+                }
+                finally { EditorUtility.ClearProgressBar(); }
+                AddLog(LogLevel.Info, $"Concluído em {(DateTime.Now - started).TotalSeconds:0}s.", true);
+            }
+            catch (Exception e) { AddLog(LogLevel.Error, e.ToString()); }
+            finally
+            {
+                _converting = false;
+                if (this != null && _body != null && _step == 3) Go(3);
+            }
+        }
+
+        [Serializable] sealed class SelectionFile { public List<string> assets; public bool includeDependencies; }
 
         // ------------------------------------------------------------------ log
 

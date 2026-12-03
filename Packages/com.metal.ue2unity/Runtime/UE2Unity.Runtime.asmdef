@@ -1,0 +1,9 @@
+{
+  "name": "UE2Unity.Runtime",
+  "rootNamespace": "UE2Unity",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": true
+}

@@ -87,14 +87,46 @@ Label { color: var(--text); }
 .ue-filter:hover { background-color: var(--bg-2); }
 .ue-filter--on { background-color: #1E3A66; border-color: var(--accent); color: #FFFFFF; }
 
-.ue-tree { flex-grow: 1; }
-.ue-row { flex-direction: row; align-items: center; height: 24px; padding-right: 8px; }
-.ue-row Toggle { margin: 0 6px 0 0; }
-.ue-row-dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 8px; flex-shrink: 0; }
-.ue-row-name { flex-grow: 1; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
-.ue-row--folder .ue-row-name { -unity-font-style: bold; }
-.ue-row-type { color: var(--text-dim); font-size: 10px; margin-left: 6px; flex-shrink: 0; }
-.ue-tree .unity-collection-view__item--selected { background-color: #1E3A66; }
+.ue-tree { flex-grow: 1; background-color: transparent; padding: 4px 0; }
+.ue-tree .unity-scroll-view, .ue-tree .unity-scroll-view__content-viewport, .ue-tree .unity-scroll-view__content-container { background-color: transparent; }
+.ue-tree .unity-collection-view__item { background-color: transparent; border-radius: 4px; margin: 0 6px; }
+.ue-tree .unity-collection-view__item:hover { background-color: #232323; }
+.ue-tree .unity-collection-view__item--selected,
+.ue-tree .unity-collection-view__item--selected:hover { background-color: #17233A; }
+.ue-tree .unity-tree-view__item-toggle { margin-left: 2px; margin-right: 0; opacity: 0.55; }
+.ue-tree .unity-tree-view__item-indent { width: 14px; }
+
+.ue-row { flex-direction: row; align-items: center; height: 26px; padding-right: 8px; flex-grow: 1; }
+.ue-row--folder { height: 28px; }
+
+/* custom checkbox */
+.ue-row Toggle { margin: 0 8px 0 0; }
+.ue-row .unity-toggle__input { margin: 0; }
+.ue-row .unity-toggle__checkmark {
+    width: 15px; height: 15px; border-radius: 4px; border-width: 1px;
+    border-color: #4A4A4A; background-color: #181818;
+    -unity-background-image-tint-color: transparent;
+}
+.ue-row Toggle:hover .unity-toggle__checkmark { border-color: #6B6B6B; }
+.ue-row Toggle:checked .unity-toggle__checkmark {
+    background-color: var(--accent); border-color: var(--accent);
+    -unity-background-image-tint-color: #FFFFFF;
+}
+.ue-row Toggle.unity-base-field--mixed-value .unity-toggle__checkmark,
+.ue-row Toggle .unity-toggle__mixedvalue-icon {
+    background-color: #1E3A66; border-color: var(--accent);
+}
+
+.ue-row-folder-icon { width: 16px; height: 16px; margin-right: 6px; flex-shrink: 0; -unity-background-scale-mode: scale-to-fit; }
+.ue-row-dot { width: 8px; height: 8px; border-radius: 4px; margin: 0 10px 0 4px; flex-shrink: 0; }
+.ue-row-name { flex-grow: 1; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; color: #D4D4D4; }
+.ue-row--folder .ue-row-name { -unity-font-style: bold; color: var(--text); }
+.ue-row-type {
+    color: var(--text-dim); font-size: 9px; margin-left: 6px; flex-shrink: 0; letter-spacing: 0.5px;
+    padding: 1px 6px; border-radius: 3px; background-color: #222222;
+}
+.ue-row--folder .ue-row-type { background-color: transparent; font-size: 10px; }
+.ue-row--partial .ue-row-type { color: var(--accent); }
 
 .ue-stat { flex-direction: row; justify-content: space-between; padding: 3px 0; }
 .ue-stat-key { color: var(--text-dim); flex-direction: row; align-items: center; }

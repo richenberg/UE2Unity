@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UE2Unity.Editor.Model;
+using UE2Unity.Editor.Settings;
+using UnityEditor;
+using UnityEngine;
+
+namespace UE2Unity.Editor.Import
+{
+    public sealed class ImportReport
+    {
+        public int Created, Updated, Unchanged, Protected, Failed;
+        public readonly List<(bool error, string msg)> Messages = new();
+        public string OutputFolder;
+        public void Error(string m) { Failed++; Messages.Add((true, m)); }
+        public void Info(string m) => Messages.Add((false, m));
+    }
+
+    /// <summary>
+    /// Copies exported FBX files into the Unity project and configures them:
+    /// skeletal meshes become Humanoid/Generic avatars; animations reuse that avatar,
+    /// get root-motion settings, loop flags and AnimationEvents from UE notifies.
+    /// </summary>
+    public static class AnimationImporter
+    {
+        const string StateFile = "_ue2unity.json";
+
+        public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
+        {
+            var report = new ImportReport();
+            var outRoot = $"{s.outputRoot.TrimEnd('/')}/{m.project}";
+            report.OutputFolder = outRoot;
+            Directory.CreateDirectory(outRoot);
+
+            var statePath = Path.Combine(outRoot, StateFile);
+            var state = File.Exists(statePath) ? JsonUtility.FromJson<ConversionState>(File.ReadAllText(statePath)) ?? new ConversionState() : new ConversionState();
+
+            var ok = m.assets.Where(a => a.status == "ok" && !string.IsNullOrEmpty(a.file)).ToList();
+            foreach (var a in m.assets.Where(a => a.status == "error")) report.Error($"{a.uePath}: {a.reason}");
+
+            // uePath -> unity asset path, for avatar lookups
+            var unityPathOf = new Dictionary<string, string>();
+            foreach (var a in ok) unityPathOf[a.uePath] = UnityPathFor(outRoot, a.file);
+            foreach (var e in state.entries) unityPathOf.TryAdd(e.uePath, e.unityPath);
+
+            var meshes = ok.Where(a => a.type == "SkeletalMesh").ToList();
+            var anims = ok.Where(a => a.type == "AnimSequence").ToList();
+            int done = 0, total = ok.Count;
+
+            // Pass 1: meshes (avatars must exist before animations import).
+            var changedMeshes = CopyBatch(stagingDir, meshes, unityPathOf, state, report, s, m, () => progress?.Invoke((float)++done / total, "Meshes"));
+            foreach (var path in changedMeshes) ApplyHumanMapIfNeeded(path, s, report);
+
+            // Pass 2: animations.
+            CopyBatch(stagingDir, anims, unityPathOf, state, report, s, m, () => progress?.Invoke((float)++done / total, "Animações"));
+
+            File.WriteAllText(statePath, JsonUtility.ToJson(state, true));
+            AssetDatabase.ImportAsset(statePath);
+            return report;
+        }
+
+        static string UnityPathFor(string outRoot, string file)
+        {
+            // "fbx/Characters/X/A.fbx" -> "<outRoot>/Characters/X/A.fbx" (mirrors /Game)
+            var rel = file.StartsWith("fbx/") ? file.Substring(4) : file;
+            return $"{outRoot}/{rel}";
+        }
+
+        static List<string> CopyBatch(string stagingDir, List<ManifestAsset> items, Dictionary<string, string> unityPathOf,
+            ConversionState state, ImportReport report, UE2UnitySettings s, Manifest m, Action tick)
+        {
+            var changed = new List<string>();
+            try
+            {
+                AssetDatabase.StartAssetEditing();
+                foreach (var a in items)
+                {
+                    tick();
+                    var dst = unityPathOf[a.uePath];
+                    var prev = state.Get(a.uePath);
+                    var exists = File.Exists(dst);
+                    if (prev != null && prev.editedInUnity && exists) { report.Protected++; continue; }
+                    if (prev != null && exists && prev.hash == a.hash && !string.IsNullOrEmpty(a.hash)) { report.Unchanged++; continue; }
+
+                    var src = Path.Combine(stagingDir, a.file);
+                    if (!File.Exists(src)) { report.Error($"{a.uePath}: FBX não encontrado no staging"); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                    File.Copy(src, dst, true);
+
+                    UE2UnityPostprocessor.Pending[dst] = new UE2UnityPostprocessor.Job
+                    {
+                        Asset = a, Settings = s,
+                        AvatarSource = a.type == "AnimSequence" && a.referenceMesh != null && unityPathOf.TryGetValue(a.referenceMesh, out var mp) ? mp : null,
+                    };
+                    AssetDatabase.ImportAsset(dst, ImportAssetOptions.ForceUpdate);
+                    if (exists) report.Updated++; else report.Created++;
+                    state.Set(a.uePath, dst, a.hash);
+                    changed.Add(dst);
+                }
+            }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();   // imports run here, through UE2UnityPostprocessor
+            }
+            foreach (var p in changed) UE2UnityPostprocessor.Pending.Remove(p);
+            return changed;
+        }
+
+        /// <summary>
+        /// Unity's auto-mapper usually handles UE bone names, but we force the known
+        /// Mannequin mapping when the skeleton matches it, for deterministic results.
+        /// </summary>
+        static void ApplyHumanMapIfNeeded(string meshPath, UE2UnitySettings s, ImportReport report)
+        {
+            if (s.defaultRig != RigMode.Humanoid) return;
+            if (AssetImporter.GetAtPath(meshPath) is not ModelImporter mi) return;
+
+            var hd = mi.humanDescription;
+            var boneNames = new HashSet<string>((hd.skeleton ?? Array.Empty<SkeletonBone>()).Select(b => b.name));
+            var map = HumanBoneMap.UE5Mannequin.Where(kv => boneNames.Contains(kv.Value)).ToList();
+            if (map.Count < 15) // not a Mannequin-like skeleton: keep Unity's auto mapping
+            {
+                var av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
+                report.Info(av != null && av.isHuman
+                    ? $"{Path.GetFileName(meshPath)}: esqueleto não-Mannequin, usando o mapeamento automático da Unity."
+                    : $"{Path.GetFileName(meshPath)}: Avatar Humanoid inválido — revise no Inspector ou use Generic.");
+                return;
+            }
+
+            hd.human = map.Select(kv => new HumanBone
+            {
+                humanName = kv.Key, boneName = kv.Value, limit = new HumanLimit { useDefaultValues = true },
+            }).ToArray();
+            mi.humanDescription = hd;
+            mi.SaveAndReimport();
+
+            var avatar = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
+            if (avatar == null || !avatar.isValid || !avatar.isHuman)
+                report.Error($"{Path.GetFileName(meshPath)}: falha ao criar Avatar Humanoid.");
+            else
+                report.Info($"{Path.GetFileName(meshPath)}: Avatar Humanoid criado ({map.Count} ossos mapeados).");
+        }
+    }
+
+    /// <summary>Applies importer settings to FBX files being imported by AnimationImporter.</summary>
+    public sealed class UE2UnityPostprocessor : AssetPostprocessor
+    {
+        public sealed class Job
+        {
+            public ManifestAsset Asset;
+            public UE2UnitySettings Settings;
+            public string AvatarSource;   // unity path of the reference mesh (animations)
+        }
+
+        public static readonly Dictionary<string, Job> Pending = new();
+
+        static readonly string[] LoopHints = { "loop", "idle", "walk", "jog", "run", "sprint", "cycle", "strafe", "crouch_fwd" };
+
+        public override int GetPostprocessOrder() => 100;
+
+        void OnPreprocessModel()
+        {
+            if (!Pending.TryGetValue(assetPath, out var job)) return;
+            var mi = (ModelImporter)assetImporter;
+            var a = job.Asset;
+            var human = job.Settings.defaultRig == RigMode.Humanoid;
+
+            mi.globalScale = 1f;
+            mi.useFileScale = true;      // UE exports cm; Unity converts units
+            mi.bakeAxisConversion = false;
+
+            if (a.type == "SkeletalMesh")
+            {
+                mi.importAnimation = false;
+                mi.animationType = human ? ModelImporterAnimationType.Human : ModelImporterAnimationType.Generic;
+                mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                mi.importBlendShapes = true;
+                mi.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+            }
+            else if (a.type == "AnimSequence")
+            {
+                mi.importAnimation = true;
+                mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                mi.importBlendShapes = false;
+                mi.animationType = human ? ModelImporterAnimationType.Human : ModelImporterAnimationType.Generic;
+                var avatar = job.AvatarSource != null
+                    ? AssetDatabase.LoadAllAssetsAtPath(job.AvatarSource).OfType<Avatar>().FirstOrDefault()
+                    : null;
+                if (avatar != null)
+                {
+                    mi.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
+                    mi.sourceAvatar = avatar;
+                }
+                else
+                {
+                    mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                }
+                if (!human && a.rootMoves && job.Settings.autoRootMotion) mi.motionNodeName = "root";
+                mi.animationCompression = ModelImporterAnimationCompression.Optimal;
+            }
+        }
+
+        void OnPreprocessAnimation()
+        {
+            if (!Pending.TryGetValue(assetPath, out var job) || job.Asset.type != "AnimSequence") return;
+            var mi = (ModelImporter)assetImporter;
+            var a = job.Asset;
+            var s = job.Settings;
+
+            var clips = mi.defaultClipAnimations;
+            if (clips.Length == 0) return;
+            var clip = clips[0];
+            clip.name = a.name;
+            clip.firstFrame = 0;
+            clip.lastFrame = Mathf.Max(1, a.frames - 1);   // UE frame count is inclusive of the last key
+
+            var lower = a.name.ToLowerInvariant();
+            clip.loopTime = LoopHints.Any(lower.Contains);
+            clip.loopPose = false;
+
+            // Root motion: moving root => let it drive the GameObject; in-place => bake into pose.
+            var useRootMotion = s.autoRootMotion && a.rootMoves;
+            clip.lockRootRotation = !useRootMotion;
+            clip.lockRootHeightY = !useRootMotion;
+            clip.lockRootPositionXZ = !useRootMotion;
+            clip.keepOriginalOrientation = true;
+            clip.keepOriginalPositionY = true;
+            clip.keepOriginalPositionXZ = true;
+
+            if (s.importNotifiesAsEvents && a.notifies != null && a.length > 0)
+            {
+                clip.events = a.notifies
+                    .Select(n => new AnimationEvent
+                    {
+                        functionName = "OnUENotify",
+                        stringParameter = n.name,
+                        time = Mathf.Clamp01(n.time / a.length),   // normalized
+                    })
+                    .OrderBy(e => e.time)
+                    .ToArray();
+            }
+
+            mi.clipAnimations = new[] { clip };
+        }
+    }
+}

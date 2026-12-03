@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UE2Unity.Editor.Model;
+using UnityEditor;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace UE2Unity.Editor.UI
@@ -108,6 +110,9 @@ namespace UE2Unity.Editor.UI
                 CheckedChanged?.Invoke();
             });
             row.Add(toggle);
+            var folder = new VisualElement(); folder.AddToClassList("ue-row-folder-icon");
+            folder.style.backgroundImage = new StyleBackground((Texture2D)EditorGUIUtility.IconContent("Folder Icon").image);
+            row.Add(folder);
             var dot = new VisualElement(); dot.AddToClassList("ue-row-dot"); row.Add(dot);
             var name = new Label(); name.AddToClassList("ue-row-name"); row.Add(name);
             var type = new Label(); type.AddToClassList("ue-row-type"); row.Add(type);
@@ -123,10 +128,14 @@ namespace UE2Unity.Editor.UI
             var checkedCount = leaves.Count(a => Checked.Contains(a.path));
             var toggle = row.Q<Toggle>();
             toggle.SetValueWithoutNotify(checkedCount > 0 && checkedCount == leaves.Count);
-            toggle.showMixedValue = checkedCount > 0 && checkedCount < leaves.Count;
+            var partial = checkedCount > 0 && checkedCount < leaves.Count;
+            toggle.showMixedValue = partial;
+            row.EnableInClassList("ue-row--partial", partial);
+            row.Q(className: "ue-row-folder-icon").style.display = n.IsFolder ? DisplayStyle.Flex : DisplayStyle.None;
             var dot = row.Q(className: "ue-row-dot");
+            dot.style.display = n.IsFolder ? DisplayStyle.None : DisplayStyle.Flex;
             dot.ClearClassList(); dot.AddToClassList("ue-row-dot");
-            dot.AddToClassList("t-" + (n.IsFolder ? "Folder" : n.Asset.type));
+            if (!n.IsFolder) dot.AddToClassList("t-" + n.Asset.type);
             row.Q<Label>(className: "ue-row-name").text = n.Name;
             row.Q<Label>(className: "ue-row-type").text = n.IsFolder
                 ? (checkedCount > 0 ? $"{checkedCount}/{leaves.Count}" : leaves.Count.ToString())

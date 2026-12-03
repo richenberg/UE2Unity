@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -60,6 +61,69 @@ namespace UE2Unity.Editor.Unreal
         {
             try { return await exited; }
             finally { Pump(); EditorApplication.update -= Pump; }
+        }
+
+        /// <summary>
+        /// Runs a script in a full Unreal Editor rendering offscreen (needed for skeletal-mesh
+        /// FBX export, which asserts in commandlet/NullRHI mode). Progress is read by tailing
+        /// <paramref name="logFile"/>, written by the script as "LEVEL|message" lines.
+        /// The script must call unreal.SystemLibrary.quit_editor() when done.
+        /// </summary>
+        public Task<int> RunEditorPythonAsync(string engineRoot, string uproject, string scriptPath,
+            IDictionary<string, string> env, string logFile, CancellationToken ct = default)
+        {
+            var exe = Path.Combine(engineRoot, "Engine", "Binaries", "Win64", "UnrealEditor.exe");
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = $"\"{uproject}\" \"-ExecutePythonScript={scriptPath.Replace('\\', '/')}\" " +
+                            "-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities " +
+                            "-unattended -nop4 -nosplash -RenderOffscreen -NoSound",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+            psi.EnvironmentVariables["UE2UNITY_QUIT"] = "1";
+            if (File.Exists(logFile)) File.Delete(logFile);
+
+            var tcs = new TaskCompletionSource<int>();
+            _proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            _proc.Exited += (_, _) => tcs.TrySetResult(_proc.ExitCode);
+
+            long pos = 0;
+            void Tail()
+            {
+                if (!File.Exists(logFile)) return;
+                try
+                {
+                    using var fs = new FileStream(logFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    if (fs.Length <= pos) return;
+                    fs.Seek(pos, SeekOrigin.Begin);
+                    using var sr = new StreamReader(fs);
+                    string line;
+                    while ((line = sr.ReadLine()) != null)
+                    {
+                        if (line.Length < 2 || line[1] != '|') continue;
+                        var lvl = line[0] == 'E' ? LogLevel.Error : line[0] == 'W' ? LogLevel.Warning : LogLevel.Info;
+                        if (line[0] != 'D') _pending.Enqueue((lvl, line.Substring(2)));
+                    }
+                    pos = fs.Length;
+                }
+                catch (IOException) { /* being written; retry next tick */ }
+            }
+
+            EditorApplication.update += Pump;
+            EditorApplication.update += Tail;
+            Emit(LogLevel.Info, "Abrindo a Unreal (offscreen)…");
+            _proc.Start();
+            ct.Register(Cancel);
+            return FinishEditor(tcs.Task, Tail);
+        }
+
+        async Task<int> FinishEditor(Task<int> exited, EditorApplication.CallbackFunction tail)
+        {
+            try { return await exited; }
+            finally { tail(); Pump(); EditorApplication.update -= tail; EditorApplication.update -= Pump; }
         }
 
         public void Cancel()
