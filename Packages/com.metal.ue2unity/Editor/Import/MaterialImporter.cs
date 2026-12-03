@@ -43,7 +43,7 @@ namespace UE2Unity.Editor.Import
                 var existing = AssetDatabase.LoadAssetAtPath<Material>(dst);
                 if (existing != null)
                 {
-                    existing.shader = shader;
+                    existing.shader = mat.shader;
                     existing.CopyPropertiesFromMaterial(mat);
                     existing.shaderKeywords = mat.shaderKeywords;
                     existing.renderQueue = mat.renderQueue;
@@ -85,9 +85,14 @@ namespace UE2Unity.Editor.Import
             // Base color
             if (slots.TryGetValue(Slot.BaseColor, out var bc))
             {
-                // Tint-mask materials (ID map + one color per channel): bake the tint into the albedo.
+                // Tint-mask materials (ID map + one color per channel): live shader adapter, or bake into the albedo.
+                if (tintMask != null && UE2Unity.Editor.Settings.UE2UnitySettings.instance.tintMaskShader && ApplyTintShader(mat, a, Load(bc), Load(tintMask)))
+                {
+                    report.Info($"{a.name}: tint mask -> UE2Unity/TintMask shader (colors editable).");
+                    tintMask = null;
+                }
                 var baked = tintMask != null ? BakeTint(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", bc, tintMask, a) : null;
-                mat.SetTexture("_BaseMap", baked ?? Load(bc));
+                if (mat.GetTexture("_BaseMap") == null) mat.SetTexture("_BaseMap", baked ?? Load(bc));
                 if (baked != null) report.Info($"{a.name}: tint mask baked into the base color.");
             }
             var tint = a.vectors?.FirstOrDefault(v => Has(v.name, "basecolor", "base color", "albedo", "tint", "diffuse", "surfacecolor") || v.name.ToLowerInvariant() == "color");
@@ -122,6 +127,7 @@ namespace UE2Unity.Editor.Import
                 {
                     mat.SetTexture("_MetallicGlossMap", ms);
                     mat.EnableKeyword("_METALLICSPECGLOSSMAP");
+                    mat.SetFloat("_UseMetallicMap", 1f);   // UE2Unity/TintMask
                     mat.SetFloat("_Smoothness", 1f);       // smoothness comes from the map's alpha
                     mat.SetFloat("_SmoothnessTextureChannel", 0f);
                 }
@@ -261,6 +267,29 @@ namespace UE2Unity.Editor.Import
             }
             foreach (var t in new[] { p, m, r }) if (t != null) UnityEngine.Object.DestroyImmediate(t);
             return WriteLinear(path, w, h, px, true);
+        }
+
+        static readonly string[] TintChannels = { "R", "G", "B", "A", "Y", "M", "C" };
+
+        static bool ApplyTintShader(Material mat, ManifestAsset a, Texture2D albedo, Texture2D mask)
+        {
+            var sh = Shader.Find("UE2Unity/TintMask");
+            var cols = TintChannels.Select(n => ChannelColor(a, n)).ToArray();
+            if (sh == null || mask == null || cols.Count(c => c != null) < 2) return false;
+            mat.shader = sh;   // properties with matching names (_BumpMap, _Cutoff, ...) are kept
+            mat.SetTexture("_BaseMap", albedo);
+            mat.SetTexture("_TintMask", mask);
+            for (int i = 0; i < TintChannels.Length; i++)
+            {
+                var c = cols[i];
+                // UE LinearColor -> Unity color property (gamma; converted back to linear by the engine).
+                var col = c == null ? new Color(1, 1, 1, 0) : new Color(c.value[0], c.value[1], c.value[2]).gamma;
+                col.a = c == null ? 0f : c.value.Length >= 4 ? c.value[3] : 1f;
+                mat.SetColor("_Tint" + TintChannels[i], col);
+            }
+            mat.SetFloat("_UseOverlaps", cols.Skip(4).Any(c => c != null) ? 1f : 0f);
+            mat.SetFloat("_UseAlphaChannel", cols[3] != null ? 1f : 0f);
+            return true;
         }
 
         static MatVector ChannelColor(ManifestAsset a, string ch) =>

@@ -27,6 +27,7 @@ namespace UE2Unity.Editor.Settings
         public RootMotionMode rootMotion = RootMotionMode.Auto;
         public bool includeDependencies = true;
         public bool importNotifiesAsEvents = true;
+        public bool tintMaskShader = true;   // tint-mask materials: UE2Unity/TintMask shader (false = bake into albedo)
 
         public void SetProject(string path)
         {
