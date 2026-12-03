@@ -339,12 +339,89 @@ def _srgb(c):
     return [c.r / 255.0, c.g / 255.0, c.b / 255.0] if isinstance(c.r, int) else _lin(c)
 
 
+OUT_DIR = None
+HEIGHT_RES = 513   # Unity terrain heightmaps are 2^n + 1
+WEIGHT_RES = 256
+
+
+def landscape_metadata(land, actors, world, level_name):
+    """Samples a landscape on the CPU (GPU read-back of landscape render targets comes back empty in
+    an offscreen editor): heights by line trace against the landscape only, paint layers by querying
+    the component under each sample. Writes raw files next to the manifest."""
+    import struct
+    o, e = land.get_actor_bounds(False)
+    minx, miny, sx, sy = o.x - e.x, o.y - e.y, 2 * e.x, 2 * e.y
+    label = land.get_actor_label()
+    rel = "terrain/%s_%s" % (level_name, label)
+    os.makedirs(os.path.join(OUT_DIR, rel), exist_ok=True)
+    ignore = [a for a in actors if not isinstance(a, unreal.LandscapeProxy)]
+    top, bottom = o.z + e.z + 1000, o.z - e.z - 1000
+
+    t0 = time.time()
+    heights, miss = [], 0
+    for j in range(HEIGHT_RES):
+        y = miny + sy * j / (HEIGHT_RES - 1)
+        for i in range(HEIGHT_RES):
+            x = minx + sx * i / (HEIGHT_RES - 1)
+            hit = unreal.SystemLibrary.line_trace_single(world, unreal.Vector(x, y, top), unreal.Vector(x, y, bottom),
+                                                         unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, True, ignore,
+                                                         unreal.DrawDebugTrace.NONE, True)
+            if hit:
+                heights.append(hit.to_tuple()[4].z)
+            else:
+                heights.append(None); miss += 1
+    low = min(h for h in heights if h is not None) if miss < len(heights) else o.z
+    heights = [low if h is None else h for h in heights]
+    with open(os.path.join(OUT_DIR, rel, "height.r32"), "wb") as f:
+        f.write(struct.pack("<%df" % len(heights), *heights))
+    log("%s: heightmap %dx%d sampled in %.1fs (%d misses)" % (label, HEIGHT_RES, HEIGHT_RES, time.time() - t0, miss))
+
+    # Paint layers: component lookup on a regular grid.
+    comps = land.get_components_by_class(unreal.LandscapeComponent)
+    grid, csize = {}, None
+    for c in comps:
+        co, ce, _r = unreal.SystemLibrary.get_component_bounds(c)
+        csize = csize or 2 * ce.x
+        grid[(int((co.x - minx) // csize), int((co.y - miny) // csize))] = c
+    layers = [str(n) for n in land.get_target_layer_names()]
+    t0 = time.time()
+    out_layers = []
+    for name in layers:
+        data = bytearray(WEIGHT_RES * WEIGHT_RES)
+        for j in range(WEIGHT_RES):
+            y = miny + sy * (j + 0.5) / WEIGHT_RES
+            for i in range(WEIGHT_RES):
+                x = minx + sx * (i + 0.5) / WEIGHT_RES
+                c = grid.get((int((x - minx) // csize), int((y - miny) // csize)))
+                if c is None:
+                    continue
+                w = c.editor_get_paint_layer_weight_by_name_at_location(unreal.Vector(x, y, 0), name)
+                data[j * WEIGHT_RES + i] = max(0, min(255, int(round(w * 255))))
+        with open(os.path.join(OUT_DIR, rel, "layer_%s.r8" % name), "wb") as f:
+            f.write(bytes(data))
+        out_layers.append({"name": name, "file": "%s/layer_%s.r8" % (rel, name), "coverage": sum(data) / (255.0 * len(data))})
+    log("%s: %d paint layers sampled in %.1fs" % (label, len(layers), time.time() - t0))
+
+    mat = getp(land, "landscape_material")
+    return {"name": label, "min": [minx, miny], "size": [sx, sy], "heightFile": rel + "/height.r32",
+            "heightRes": HEIGHT_RES, "weightRes": WEIGHT_RES, "layers": out_layers,
+            "material": obj_pkg(mat) if mat else None}
+
+
 def level_metadata(world_pkg):
     """Loads the level and lists mesh components (incl. instances) and lights in world space."""
     unreal.EditorLoadingAndSavingUtils.load_map(world_pkg)
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
     out, lights, texts = [], [], []
     env = {}
+    landscapes = []
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    for a in actors:
+        if isinstance(a, unreal.LandscapeProxy):
+            try:
+                landscapes.append(landscape_metadata(a, actors, world, world_pkg.rsplit("/", 1)[-1]))
+            except Exception as ex:
+                warn("landscape %s failed: %s" % (a.get_actor_label(), ex))
     for a in actors:
         label = a.get_actor_label()
         # Sky / fog (no Unity URP equivalent; the importer approximates them)
@@ -426,7 +503,7 @@ def level_metadata(world_pkg):
                     origin, _ext, _r = unreal.SystemLibrary.get_component_bounds(c)
                     e["boundsCenter"] = vec(origin)
                 out.append(e)
-    return {"actors": out, "lights": lights, "texts": texts, "environment": env}
+    return {"actors": out, "lights": lights, "texts": texts, "environment": env, "landscapes": landscapes}
 
 
 def blendspace_metadata(bs, is_1d):
@@ -521,6 +598,8 @@ def main():
         return
     global _LOG
     os.makedirs(out_dir, exist_ok=True)
+    global OUT_DIR
+    OUT_DIR = out_dir
     _LOG = open(os.path.join(out_dir, "export.log"), "w", encoding="utf-8")
 
     with open(in_path, encoding="utf-8") as f:
@@ -575,6 +654,9 @@ def main():
         for p in [p for p in list(to_export) if p in by_path and class_name(by_path[p]) == "World"]:
             try:
                 LEVELS[p] = level_metadata(p)
+                for l in LEVELS[p].get("landscapes", []):
+                    if l.get("material") and l["material"].startswith("/Game/"):
+                        to_export.add(l["material"])
                 for e in LEVELS[p]["actors"]:
                     to_export.add(e["mesh"])
                     to_export.update(m for m in e["materials"] if m and m.startswith("/Game/"))

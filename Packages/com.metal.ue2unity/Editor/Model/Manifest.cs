@@ -74,6 +74,7 @@ namespace UE2Unity.Editor.Model
         public List<SceneLight> lights = new();
         public List<SceneText> texts = new();
         public SceneEnvironment environment;
+        public List<SceneLandscape> landscapes = new();
 
         // Material extras
         public List<ColorConst> constColors = new();
@@ -107,6 +108,17 @@ namespace UE2Unity.Editor.Model
         public float[] color, pos, rot, scale;
         public bool atmosphereSun, realTimeCapture;
     }
+
+    [Serializable]
+    public sealed class SceneLandscape
+    {
+        public string name, heightFile, material;
+        public float[] min, size;
+        public int heightRes, weightRes;
+        public List<LandscapeLayer> layers = new();
+    }
+
+    [Serializable] public sealed class LandscapeLayer { public string name, file; public float coverage; }
 
     /// <summary>Sky / fog settings of a level. JsonUtility fills absent objects with defaults, so check Present.</summary>
     [Serializable]

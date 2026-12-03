@@ -84,7 +84,7 @@ namespace UE2Unity.Editor.Import
             {
                 progress?.Invoke(1f, "Scenes");
                 var byPath = m.assets.GroupBy(a => a.uePath).ToDictionary(g => g.Key, g => g.First());
-                SceneImporter.Import(worlds, byPath, unityPathOf, outRoot, report);
+                SceneImporter.Import(stagingDir, worlds, byPath, unityPathOf, outRoot, report);
             }
 
             File.WriteAllText(statePath, JsonUtility.ToJson(state, true));

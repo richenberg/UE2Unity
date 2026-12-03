@@ -33,7 +33,7 @@ namespace UE2Unity.Editor.Import
 
         public static Vector3 Scale(float[] s) => new Vector3(s[0], s[2], s[1]);
 
-        public static void Import(List<ManifestAsset> worlds, Dictionary<string, ManifestAsset> byPath,
+        public static void Import(string stagingDir, List<ManifestAsset> worlds, Dictionary<string, ManifestAsset> byPath,
             Dictionary<string, string> unityPathOf, string outRoot, ImportReport report)
         {
             foreach (var w in worlds)
@@ -84,6 +84,8 @@ namespace UE2Unity.Editor.Import
                     AddPipelineOverride(root.transform, outRoot, report);
                     var prevActive = SceneManager.GetActiveScene();
                     SceneManager.SetActiveScene(scene);   // RenderSettings belong to the active scene
+                    foreach (var land in w.landscapes ?? new List<SceneLandscape>())
+                        TerrainImporter.Build(stagingDir, land, byPath, unityPathOf, dst.Substring(0, dst.Length - 6) + "_" + land.name, root.transform, report);
                     foreach (var l in w.lights ?? new List<SceneLight>()) AddLight(l, root.transform);
                     var env = w.environment;
                     if (w.lights?.Any(l => l.type == "Sky") == true || env?.atmosphere?.Present == true)
@@ -307,11 +309,12 @@ namespace UE2Unity.Editor.Import
                     .Select(v => v.sharedProfile).FirstOrDefault(p => p != null);
                 if (profile == null) return;
                 var r = new ImportReport();
-                if (!MatchAutoExposure(at, profile, r, level, attempt >= 60))
+                if (!MatchAutoExposure(at, profile, r, level, attempt >= 60, out float avg))
                 {
                     MeterLater(scenePath, at, level, attempt + 1, true);
                     return;
                 }
+                MatchFogBrightness(sc, avg, r, level);
                 foreach (var (_, m) in r.Messages) Debug.Log("[UE2Unity] " + m);
                 EditorUtility.SetDirty(profile);
                 foreach (var c in profile.components) EditorUtility.SetDirty(c);
@@ -320,9 +323,33 @@ namespace UE2Unity.Editor.Import
             finally { if (opened) EditorSceneManager.CloseScene(sc, true); }
         }
 
-        static bool MatchAutoExposure(Vector3 at, UnityEngine.Rendering.VolumeProfile profile, ImportReport report, string level, bool last)
+        /// <summary>
+        /// Unity's fog colour is unlit (not scaled by the scene's lighting), so with the exposure boost a UE
+        /// inscattering colour turns white. Keep its hue, set its brightness from the metered scene
+        /// luminance (the horizon sits a bit above the scene average).
+        /// </summary>
+        static void MatchFogBrightness(Scene sc, float avg, ImportReport report, string level)
+        {
+            var prev = SceneManager.GetActiveScene();
+            SceneManager.SetActiveScene(sc);
+            try
+            {
+                if (!RenderSettings.fog) return;
+                var c = RenderSettings.fogColor.linear;
+                float m = Mathf.Max(c.r, c.g, c.b, 1e-4f);
+                float target = Mathf.Clamp(avg * 2.5f, 0.02f, 1f);
+                RenderSettings.fogColor = new Color(c.r / m * target, c.g / m * target, c.b / m * target).gamma;
+                EditorSceneManager.MarkSceneDirty(sc);
+                EditorSceneManager.SaveScene(sc);
+                report.Info($"{level}: fog colour brightness set to {target:F2} (scene average {avg:F3}).");
+            }
+            finally { if (prev.IsValid() && prev != sc && prev.isLoaded) SceneManager.SetActiveScene(prev); }
+        }
+
+        static bool MatchAutoExposure(Vector3 at, UnityEngine.Rendering.VolumeProfile profile, ImportReport report, string level, bool last, out float avg)
         {
             const int Size = 128;
+            avg = 0;
             bool asyncWas = ShaderUtil.allowAsyncCompilation;
             var go = new GameObject("UE2Unity_ExposureCam");   // no HideAndDontSave: URP skips hidden cameras
             var rt = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGBHalf);
@@ -350,7 +377,7 @@ namespace UE2Unity.Editor.Import
                 int lo = lum.Count / 10, hi = lum.Count * 9 / 10;
                 double sum = 0;
                 for (int i = lo; i < hi; i++) sum += System.Math.Log(Mathf.Max(lum[i], 1e-4f));
-                float avg = (float)System.Math.Exp(sum / (hi - lo));
+                avg = (float)System.Math.Exp(sum / (hi - lo));
                 if (avg < 2e-4f) { if (last) report.Info($"{level}: exposure probe rendered black; exposure left at 0 EV."); return last; }
                 float ev = Mathf.Clamp(Mathf.Log(0.18f / avg, 2) + ExposureBiasEv, -4f, 6f);
                 if (!profile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var ca)) ca = profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true);
@@ -449,7 +476,7 @@ namespace UE2Unity.Editor.Import
             RenderSettings.fogDensity = fog.density * Mathf.Exp(-fog.heightFalloff * dh / 1000f) / 10f;
             var c = fog.color is { Length: 3 } && fog.color.Max() > 0 ? new Color(fog.color[0], fog.color[1], fog.color[2]) : new Color(0.45f, 0.64f, 1f);
             float m = Mathf.Max(c.r, c.g, c.b);
-            RenderSettings.fogColor = m > 1 ? c / m : c;
+            RenderSettings.fogColor = (m > 1 ? c / m : c).gamma;   // UE colours are linear
         }
 
         static void AddLight(SceneLight l, Transform parent)
