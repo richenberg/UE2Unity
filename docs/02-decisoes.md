@@ -27,3 +27,5 @@ Formato: **ID - Decisão.** *Porquê.* Para mudar uma decisão, adicione uma nov
 - **D23 - Montage → `.anim`** copiado do clip do 1º segmento, com `OnUESection`. Tempos das seções vêm do export T3D (`CompositeSections` não é exposto ao Python).
 - **D24 - Root motion vertical** é extraído quando o root sobe/desce mais de 10 cm (escaladas); senão a altura fica na pose.
 - **D25 - `get_num_frames()` na 5.8 conta intervalos**: `lastFrame = frames` (com `frames - 1` os notifies atrasavam ~3%).
+- **D26 - Materiais: metadados, não grafo.** A Unity cria um URP Lit pelas texturas, classificadas pelo nome do parâmetro (com o sufixo do nome como fallback), e máscaras ORM/RMA/MSR são reempacotadas. *O grafo da Unreal não tem equivalente direto; os parâmetros resolvidos da instance são estáveis.*
+- **D27 - O mesh aponta para os `.mat` gerados via `AddRemap`** (pelo nome do material e pelo do slot), em vez de extrair os materiais do FBX.

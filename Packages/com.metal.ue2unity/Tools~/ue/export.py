@@ -169,6 +169,78 @@ def obj_pkg(obj):
     return obj.get_path_name().split(".")[0] if obj else None
 
 
+MEL = unreal.MaterialEditingLibrary
+MESH_TYPES = ("StaticMesh", "SkeletalMesh")
+MATERIAL_TYPES = ("Material", "MaterialInstanceConstant")
+
+
+def export_plain(obj, filename):
+    """Non-FBX export (textures): exporter picked from the file extension."""
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    task = unreal.AssetExportTask()
+    task.set_editor_property("object", obj)
+    task.set_editor_property("filename", filename)
+    task.set_editor_property("automated", True)
+    task.set_editor_property("prompt", False)
+    task.set_editor_property("replace_identical", True)
+    if not unreal.Exporter.run_asset_export_task(task):
+        raise RuntimeError("export failed")
+
+
+def mesh_material_slots(mesh):
+    prop = "static_materials" if isinstance(mesh, unreal.StaticMesh) else "materials"
+    out = []
+    for m in getp(mesh, prop) or []:
+        mi = getp(m, "material_interface")
+        out.append({"slot": str(getp(m, "material_slot_name", "")), "material": obj_pkg(mi) if mi else None,
+                    "materialName": mi.get_name() if mi else None})
+    return out
+
+
+def _call(fn, *args):
+    try:
+        return fn(*args)
+    except Exception:
+        return None
+
+
+def material_metadata(mat):
+    inst = isinstance(mat, unreal.MaterialInstance)
+    base = mat.get_base_material() if inst else mat
+    md = {"textures": [], "scalars": [], "vectors": []}
+    seen = set()
+    for n in _call(MEL.get_texture_parameter_names, mat) or []:
+        t = _call(MEL.get_material_instance_texture_parameter_value, mat, n) if inst \
+            else _call(MEL.get_material_default_texture_parameter_value, mat, n)
+        if t and isinstance(t, unreal.Texture2D):
+            md["textures"].append({"name": str(n), "texture": obj_pkg(t)})
+            seen.add(obj_pkg(t))
+    for t in _call(MEL.get_used_textures, base) or []:
+        if isinstance(t, unreal.Texture2D) and obj_pkg(t) not in seen:
+            md["textures"].append({"name": "", "texture": obj_pkg(t)})
+            seen.add(obj_pkg(t))
+    for n in _call(MEL.get_scalar_parameter_names, mat) or []:
+        v = _call(MEL.get_material_instance_scalar_parameter_value, mat, n) if inst \
+            else _call(MEL.get_material_default_scalar_parameter_value, mat, n)
+        if v is not None:
+            md["scalars"].append({"name": str(n), "value": float(v)})
+    for n in _call(MEL.get_vector_parameter_names, mat) or []:
+        v = _call(MEL.get_material_instance_vector_parameter_value, mat, n) if inst \
+            else _call(MEL.get_material_default_vector_parameter_value, mat, n)
+        if v is not None:
+            md["vectors"].append({"name": str(n), "value": [v.r, v.g, v.b, v.a]})
+    bm = getp(base, "blend_mode")
+    md["blendMode"] = getattr(bm, "name", str(bm or ""))
+    md["twoSided"] = bool(getp(base, "two_sided", False))
+    md["parent"] = obj_pkg(base) if inst else None
+    return md
+
+
+def texture_metadata(tex):
+    comp = str(getp(tex, "compression_settings", ""))
+    return {"srgb": bool(getp(tex, "srgb", True)), "isNormalMap": "NORMAL" in comp.upper(), "compression": comp}
+
+
 def blendspace_metadata(bs, is_1d):
     params = bs.get_editor_property("blend_parameters")
     axes = []
@@ -311,6 +383,21 @@ def main():
                                 to_export.add(obj_pkg(r))
             except Exception as e:
                 warn("dependency scan failed for %s: %s" % (p, e))
+        # Meshes -> their materials -> their textures.
+        for p in [p for p in to_export if p in by_path and class_name(by_path[p]) in MESH_TYPES]:
+            try:
+                for s in mesh_material_slots(unreal.load_asset(object_path(p))):
+                    if s["material"] and s["material"].startswith("/Game/"):
+                        to_export.add(s["material"])
+            except Exception as e:
+                warn("material scan failed for %s: %s" % (p, e))
+        for p in [p for p in to_export if p in by_path and class_name(by_path[p]) in MATERIAL_TYPES]:
+            try:
+                for t in material_metadata(unreal.load_asset(object_path(p)))["textures"]:
+                    if t["texture"].startswith("/Game/"):
+                        to_export.add(t["texture"])
+            except Exception as e:
+                warn("texture scan failed for %s: %s" % (p, e))
 
     manifest = {
         "version": SCHEMA_VERSION,
@@ -321,7 +408,8 @@ def main():
         "assets": [],
     }
 
-    order = {"SkeletalMesh": 0, "AnimSequence": 1, "BlendSpace": 2, "BlendSpace1D": 2, "AnimMontage": 3}
+    order = {"Texture2D": 0, "Material": 1, "MaterialInstanceConstant": 1, "StaticMesh": 2, "SkeletalMesh": 2,
+             "AnimSequence": 3, "BlendSpace": 4, "BlendSpace1D": 4, "AnimMontage": 5}
     items = sorted((p for p in to_export if p in by_path), key=lambda p: (order.get(class_name(by_path[p]), 9), p))
     total = len(items)
     t0 = time.time()
@@ -341,6 +429,23 @@ def main():
                 entry["file"] = "fbx/" + rel
                 entry["skeleton"] = skeleton_of(ad)
                 entry["isReferenceMesh"] = ref_mesh.get(entry["skeleton"]) == pkg
+                entry["materials"] = mesh_material_slots(obj)
+
+            elif cls == "StaticMesh":
+                obj = unreal.load_asset(object_path(pkg))
+                export_fbx(obj, unreal.StaticMeshExporterFBX(), fbx)
+                entry["file"] = "fbx/" + rel
+                entry["materials"] = mesh_material_slots(obj)
+
+            elif cls in MATERIAL_TYPES:
+                entry.update(material_metadata(unreal.load_asset(object_path(pkg))))
+
+            elif cls == "Texture2D":
+                obj = unreal.load_asset(object_path(pkg))
+                trel = pkg[len("/Game/"):] + ".png"
+                export_plain(obj, os.path.join(out_dir, "tex", trel))
+                entry["file"] = "tex/" + trel
+                entry.update(texture_metadata(obj))
 
             elif cls == "AnimSequence":
                 obj = unreal.load_asset(object_path(pkg))

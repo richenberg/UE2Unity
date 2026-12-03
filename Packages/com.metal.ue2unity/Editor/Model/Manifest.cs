@@ -53,7 +53,27 @@ namespace UE2Unity.Editor.Model
         // AnimMontage
         public List<SegmentInfo> segments = new();
         public List<SectionInfo> sections = new();
+
+        // StaticMesh / SkeletalMesh
+        public List<MaterialSlot> materials = new();
+
+        // Material / MaterialInstanceConstant
+        public List<MatTexture> textures = new();
+        public List<MatScalar> scalars = new();
+        public List<MatVector> vectors = new();
+        public string blendMode;
+        public bool twoSided;
+        public string parent;
+
+        // Texture2D
+        public bool srgb = true;
+        public bool isNormalMap;
     }
+
+    [Serializable] public sealed class MaterialSlot { public string slot; public string material; public string materialName; }
+    [Serializable] public sealed class MatTexture { public string name; public string texture; }
+    [Serializable] public sealed class MatScalar { public string name; public float value; }
+    [Serializable] public sealed class MatVector { public string name; public float[] value; }
 
     [Serializable] public sealed class AxisInfo { public string name; public float min; public float max; }
     [Serializable] public sealed class BlendSampleInfo { public string anim; public float x; public float y; public float rate = 1f; }

@@ -21,3 +21,26 @@ FBX por asset, com LOD0 na v1. Nanite exporta o mesh original. As colisões simp
 
 ## Validação
 Comparativo lado a lado entre Unreal e Unity, com iluminação equivalente (direcional + tonemapping ACES). Foi a principal crítica nos comentários do Reddit.
+
+## Implementado (2026-12-03)
+- **Export (`export.py`):**
+  - `Texture2D` sai em PNG (`tex/`), com `srgb` e `isNormalMap`, este lido do compression setting.
+  - `Material` e `MaterialInstanceConstant` viram metadados: parâmetros de textura, escalar e vetor (já com os valores herdados do parent), as texturas usadas sem parâmetro, `blendMode` e `twoSided`.
+  - Meshes (`StaticMesh` e `SkeletalMesh`) gravam os slots (`slot`, `material`, `materialName`).
+  - As dependências mesh → materiais → texturas entram sozinhas na seleção.
+- **Import (`MaterialImporter.cs`):**
+  - Gera um `.mat` URP Lit por material.
+  - Cada textura é classificada pelo nome do parâmetro e, se não bater, pelo sufixo do nome (`_D`, `_N`, `_ORM`, `_RMA`, `_MSR`, `_R`, `_M`, `_AO`, `_E`).
+  - Máscaras empacotadas (ORM/RMA/MSR) são reempacotadas em `<mat>_MetallicSmoothness.png` (R = metal, A = 1 − rough) e em `<mat>_Occlusion.png`.
+  - Masked vira Alpha Clipping; Translucent/Additive viram Transparent.
+  - Normal maps são importados com `flipGreenChannel`.
+- **Meshes:** usam `AddRemap` nos slots para apontar aos `.mat` gerados, pelo nome do material e também pelo nome do slot.
+
+### Verificado
+- SM_Door, SM_Cube e SM_TargetBaseMesh: escala correta, cores dos parâmetros aplicadas.
+- SKM_Manny (Tavern), 2 slots: textura base, normal e MetallicSmoothness (da MSR), com alpha clip.
+
+### Limitações
+- Materiais procedurais, como o grid do LevelPrototyping, viram uma aproximação: textura mais a cor principal.
+- Custom nodes, material functions e world-aligned não são traduzidos.
+- Colisões e LODs ainda não são importados.

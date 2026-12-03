@@ -26,7 +26,7 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
-        public const int ImporterVersion = 8;   // 8: full clip length (frame count fix)
+        public const int ImporterVersion = 9;   // 9: materials, textures, static meshes
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {
@@ -48,13 +48,24 @@ namespace UE2Unity.Editor.Import
             foreach (var a in ok) unityPathOf[a.uePath] = UnityPathFor(outRoot, a.file);
             foreach (var e in state.entries) unityPathOf.TryAdd(e.uePath, e.unityPath);
 
-            var meshes = ok.Where(a => a.type == "SkeletalMesh").ToList();
+            var textures = ok.Where(a => a.type == "Texture2D").ToList();
+            var materials = m.assets.Where(a => a.status == "ok" && (a.type == "Material" || a.type == "MaterialInstanceConstant")).ToList();
+            var meshes = ok.Where(a => a.type == "SkeletalMesh" || a.type == "StaticMesh").ToList();
             var anims = ok.Where(a => a.type == "AnimSequence").ToList();
             int done = 0, total = ok.Count;
 
+            // Pass 0: textures, then materials (meshes remap their slots to these).
+            CopyBatch(stagingDir, textures, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Textures"));
+            if (materials.Count > 0)
+            {
+                progress?.Invoke((float)done / total, "Materials");
+                MaterialImporter.Import(stagingDir, materials, textures.ToDictionary(t => t.uePath), unityPathOf, outRoot, state, rulesChanged, report);
+            }
+
             // Pass 1: meshes (avatars must exist before animations import).
             var changedMeshes = CopyBatch(stagingDir, meshes, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Meshes"));
-            foreach (var path in changedMeshes) ApplyHumanMapIfNeeded(path, s, report);
+            foreach (var path in changedMeshes)
+                if (meshes.Any(a => a.type == "SkeletalMesh" && unityPathOf[a.uePath] == path)) ApplyHumanMapIfNeeded(path, s, report);
 
             // Pass 2: animations.
             CopyBatch(stagingDir, anims, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Animations"));
@@ -63,7 +74,7 @@ namespace UE2Unity.Editor.Import
             var composites = m.assets.Where(a => a.status == "ok" && (a.type == "BlendSpace" || a.type == "BlendSpace1D" || a.type == "AnimMontage")).ToList();
             if (composites.Count > 0)
             {
-                progress?.Invoke(1f, "BlendSpaces e Montages");
+                progress?.Invoke(1f, "BlendSpaces and Montages");
                 CompositeImporter.Import(composites, unityPathOf, outRoot, state, rulesChanged, report);
             }
 
@@ -75,7 +86,7 @@ namespace UE2Unity.Editor.Import
         static string UnityPathFor(string outRoot, string file)
         {
             // "fbx/Characters/X/A.fbx" -> "<outRoot>/Characters/X/A.fbx" (mirrors /Game)
-            var rel = file.StartsWith("fbx/") ? file.Substring(4) : file;
+            var rel = file.StartsWith("fbx/") || file.StartsWith("tex/") ? file.Substring(4) : file;
             return $"{outRoot}/{rel}";
         }
 
@@ -104,6 +115,9 @@ namespace UE2Unity.Editor.Import
                     {
                         Asset = a, Settings = s,
                         AvatarSource = a.type == "AnimSequence" && a.referenceMesh != null && unityPathOf.TryGetValue(a.referenceMesh, out var mp) ? mp : null,
+                        Materials = (a.materials ?? new List<MaterialSlot>())
+                            .Where(sl => sl.material != null && unityPathOf.ContainsKey(sl.material))
+                            .Select(sl => (sl, unityPathOf[sl.material])).ToList(),
                     };
                     AssetDatabase.ImportAsset(dst, ImportAssetOptions.ForceUpdate);
                     if (exists) report.Updated++; else report.Created++;
@@ -151,7 +165,7 @@ namespace UE2Unity.Editor.Import
             mi.humanDescription = hd;
             mi.SaveAndReimport();
             av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
-            if (av == null || !av.isValid || !av.isHuman) report.Error($"{Path.GetFileName(meshPath)}: falha ao criar Avatar Humanoid.");
+            if (av == null || !av.isValid || !av.isHuman) report.Error($"{Path.GetFileName(meshPath)}: failed to build the Humanoid Avatar.");
             else report.Info($"{Path.GetFileName(meshPath)}: Humanoid Avatar built from the Mannequin map ({map.Count} bones).");
         }
     }
@@ -163,6 +177,32 @@ namespace UE2Unity.Editor.Import
             public ManifestAsset Asset;
             public UE2UnitySettings Settings;
             public string AvatarSource;   // unity path of the reference mesh (animations)
+            public List<(MaterialSlot slot, string unityPath)> Materials = new();
+        }
+
+        void OnPreprocessTexture()
+        {
+            if (!Pending.TryGetValue(assetPath, out var job)) return;
+            var ti = (TextureImporter)assetImporter;
+            if (job.Asset.isNormalMap)
+            {
+                ti.textureType = TextureImporterType.NormalMap;
+                ti.flipGreenChannel = true;   // UE normals are DirectX (Y-), Unity expects OpenGL (Y+)
+            }
+            else ti.sRGBTexture = job.Asset.srgb;
+        }
+
+        static void RemapMaterials(ModelImporter mi, Job job)
+        {
+            mi.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+            foreach (var (slot, path) in job.Materials)
+            {
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (mat == null) continue;
+                // UE's FBX exporter names materials after the material asset; slot names are a fallback.
+                foreach (var n in new[] { slot.materialName, slot.slot }.Where(n => !string.IsNullOrEmpty(n)).Distinct())
+                    mi.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), n), mat);
+            }
         }
 
         public static readonly Dictionary<string, Job> Pending = new();
@@ -191,7 +231,14 @@ namespace UE2Unity.Editor.Import
                 mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
                 if (human) mi.humanDescription = new HumanDescription();   // let Unity auto-map
                 mi.importBlendShapes = true;
-                mi.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+                RemapMaterials(mi, job);
+            }
+            else if (a.type == "StaticMesh")
+            {
+                mi.importAnimation = false;
+                mi.animationType = ModelImporterAnimationType.None;
+                mi.importBlendShapes = false;
+                RemapMaterials(mi, job);
             }
             else if (a.type == "AnimSequence")
             {

@@ -8,5 +8,5 @@
 | 1c | AnimSequence + root motion + notifies | ✅ (curves: só nomes, valores pendentes) |
 | 1d | BlendSpace → BlendTree, Montage com seções, reimport incremental | ✅ (Montage multi-segmento usa só o 1º) |
 | 1.1 | Preview 3D no Stage | |
-| 2 | Static mesh + materiais + texturas | Comparativo lado a lado aceitável |
+| 2 | Static mesh + materiais + texturas | 🟡 import pronto; falta o comparativo visual, colisão e LODs |
 | 3 | Cenas | Level de teste reconstruído |
