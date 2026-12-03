@@ -171,6 +171,7 @@ def obj_pkg(obj):
 
 
 MEL = unreal.MaterialEditingLibrary
+LEVELS = {}   # world package -> level_metadata()
 MESH_TYPES = ("StaticMesh", "SkeletalMesh")
 MATERIAL_TYPES = ("Material", "MaterialInstanceConstant")
 
@@ -240,6 +241,66 @@ def material_metadata(mat):
 def texture_metadata(tex):
     comp = str(getp(tex, "compression_settings", ""))
     return {"srgb": bool(getp(tex, "srgb", True)), "isNormalMap": "NORMAL" in comp.upper(), "compression": comp}
+
+
+def _xform(t):
+    """UE Transform -> raw UE-space lists (Unity converts axes)."""
+    q = t.rotation
+    return {"pos": vec(t.translation), "rot": [q.x, q.y, q.z, q.w], "scale": vec(t.scale3d)}
+
+
+def level_metadata(world_pkg):
+    """Loads the level and lists mesh components (incl. instances) and lights in world space."""
+    unreal.EditorLoadingAndSavingUtils.load_map(world_pkg)
+    actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+    out, lights = [], []
+    for a in actors:
+        label = a.get_actor_label()
+        # Lights
+        for lc in a.get_components_by_class(unreal.LightComponentBase):
+            kind = {"DirectionalLightComponent": "Directional", "PointLightComponent": "Point", "SpotLightComponent": "Spot",
+                    "RectLightComponent": "Area", "SkyLightComponent": "Sky"}.get(lc.get_class().get_name())
+            if not kind:
+                continue
+            col = getp(lc, "light_color")
+            L = {"name": label, "type": kind, "intensity": float(getp(lc, "intensity", 1.0)),
+                 "color": [col.r / 255.0, col.g / 255.0, col.b / 255.0] if col else [1, 1, 1]}
+            L.update(_xform(lc.get_world_transform()))
+            if kind in ("Point", "Spot"):
+                L["range"] = float(getp(lc, "attenuation_radius", 1000.0))
+            if kind == "Spot":
+                L["angle"] = float(getp(lc, "outer_cone_angle", 44.0)) * 2
+            lights.append(L)
+        # Meshes
+        for c in a.get_components_by_class(unreal.MeshComponent):
+            if not c.is_visible():
+                continue
+            if isinstance(c, unreal.SkinnedMeshComponent):
+                mesh = c.get_skinned_asset() if hasattr(c, "get_skinned_asset") else getp(c, "skeletal_mesh")
+                mtype = "SkeletalMesh"
+            elif isinstance(c, unreal.StaticMeshComponent):
+                mesh = getp(c, "static_mesh")
+                mtype = "StaticMesh"
+            else:
+                continue
+            if not mesh or not obj_pkg(mesh).startswith("/Game/"):
+                continue   # engine content (sky sphere, editor helpers)
+            ov = [obj_pkg(m) if m else "" for m in (getp(c, "override_materials") or [])]
+            base = {"name": label, "mesh": obj_pkg(mesh), "meshType": mtype, "materials": ov}
+            if isinstance(c, unreal.InstancedStaticMeshComponent):
+                for i in range(c.get_instance_count()):
+                    e = dict(base, name="%s_%d" % (label, i))
+                    e.update(_xform(c.get_instance_transform(i, True)))
+                    out.append(e)
+            else:
+                e = dict(base)
+                e.update(_xform(c.get_world_transform()))
+                # Leader-pose followers report the leader's bounds: no useful placement check for them.
+                if not (isinstance(c, unreal.SkinnedMeshComponent) and getp(c, "leader_pose_component")):
+                    origin, _ext, _r = unreal.SystemLibrary.get_component_bounds(c)
+                    e["boundsCenter"] = vec(origin)
+                out.append(e)
+    return {"actors": out, "lights": lights}
 
 
 def blendspace_metadata(bs, is_1d):
@@ -384,6 +445,15 @@ def main():
                                 to_export.add(obj_pkg(r))
             except Exception as e:
                 warn("dependency scan failed for %s: %s" % (p, e))
+        # Levels -> placed meshes and override materials (metadata cached for the export pass).
+        for p in [p for p in list(to_export) if p in by_path and class_name(by_path[p]) == "World"]:
+            try:
+                LEVELS[p] = level_metadata(p)
+                for e in LEVELS[p]["actors"]:
+                    to_export.add(e["mesh"])
+                    to_export.update(m for m in e["materials"] if m and m.startswith("/Game/"))
+            except Exception as e:
+                warn("level scan failed for %s: %s" % (p, e))
         # Meshes -> their materials -> their textures.
         for p in [p for p in to_export if p in by_path and class_name(by_path[p]) in MESH_TYPES]:
             try:
@@ -441,10 +511,18 @@ def main():
             elif cls in MATERIAL_TYPES:
                 entry.update(material_metadata(unreal.load_asset(object_path(pkg))))
 
+            elif cls == "World":
+                entry.update(LEVELS.get(pkg) or level_metadata(pkg))
+
             elif cls == "Texture2D":
                 obj = unreal.load_asset(object_path(pkg))
                 trel = pkg[len("/Game/"):] + ".png"
-                export_plain(obj, os.path.join(out_dir, "tex", trel))
+                try:
+                    export_plain(obj, os.path.join(out_dir, "tex", trel))
+                except Exception:
+                    # 16-bit / HDR / odd formats: the PNG exporter refuses them, TGA usually works.
+                    trel = pkg[len("/Game/"):] + ".tga"
+                    export_plain(obj, os.path.join(out_dir, "tex", trel))
                 entry["file"] = "tex/" + trel
                 entry.update(texture_metadata(obj))
 

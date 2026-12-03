@@ -68,6 +68,27 @@ namespace UE2Unity.Editor.Model
         // Texture2D
         public bool srgb = true;
         public bool isNormalMap;
+
+        // World
+        public List<SceneActor> actors = new();
+        public List<SceneLight> lights = new();
+    }
+
+    /// <summary>Transforms are raw UE world space (cm, Z-up); SceneImporter converts them.</summary>
+    [Serializable]
+    public sealed class SceneActor
+    {
+        public string name, mesh, meshType;
+        public List<string> materials = new();   // per-slot overrides, "" = mesh default
+        public float[] pos, rot, scale, boundsCenter;
+    }
+
+    [Serializable]
+    public sealed class SceneLight
+    {
+        public string name, type;
+        public float intensity, range, angle;
+        public float[] color, pos, rot, scale;
     }
 
     [Serializable] public sealed class MaterialSlot { public string slot; public string material; public string materialName; }

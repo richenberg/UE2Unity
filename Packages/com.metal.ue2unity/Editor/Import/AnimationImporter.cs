@@ -78,6 +78,15 @@ namespace UE2Unity.Editor.Import
                 CompositeImporter.Import(composites, unityPathOf, outRoot, state, rulesChanged, report);
             }
 
+            // Pass 4: levels (placed meshes + overrides + lights).
+            var worlds = m.assets.Where(a => a.status == "ok" && a.type == "World").ToList();
+            if (worlds.Count > 0)
+            {
+                progress?.Invoke(1f, "Scenes");
+                var byPath = m.assets.GroupBy(a => a.uePath).ToDictionary(g => g.Key, g => g.First());
+                SceneImporter.Import(worlds, byPath, unityPathOf, outRoot, report);
+            }
+
             File.WriteAllText(statePath, JsonUtility.ToJson(state, true));
             AssetDatabase.ImportAsset(statePath);
             return report;
@@ -155,7 +164,11 @@ namespace UE2Unity.Editor.Import
             var map = HumanBoneMap.UE5Mannequin.Where(kv => boneNames.Contains(kv.Value)).ToList();
             if (map.Count < 15)
             {
-                report.Error($"{Path.GetFileName(meshPath)}: could not build a Humanoid Avatar — use the Generic rig for this skeleton.");
+                // Modular parts (helmets, boots...) carry a partial skeleton: Generic is the right rig for them.
+                mi.animationType = ModelImporterAnimationType.Generic;
+                mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                mi.SaveAndReimport();
+                report.Info($"{Path.GetFileName(meshPath)}: partial skeleton, imported with a Generic rig.");
                 return;
             }
             hd.human = map.Select(kv => new HumanBone
@@ -165,7 +178,13 @@ namespace UE2Unity.Editor.Import
             mi.humanDescription = hd;
             mi.SaveAndReimport();
             av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
-            if (av == null || !av.isValid || !av.isHuman) report.Error($"{Path.GetFileName(meshPath)}: failed to build the Humanoid Avatar.");
+            if (av == null || !av.isValid || !av.isHuman)
+            {
+                mi.animationType = ModelImporterAnimationType.Generic;
+                mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                mi.SaveAndReimport();
+                report.Info($"{Path.GetFileName(meshPath)}: not a full humanoid, imported with a Generic rig.");
+            }
             else report.Info($"{Path.GetFileName(meshPath)}: Humanoid Avatar built from the Mannequin map ({map.Count} bones).");
         }
     }

@@ -9,4 +9,4 @@
 | 1d | BlendSpace → BlendTree, Montage com seções, reimport incremental | ✅ (Montage multi-segmento usa só o 1º) |
 | 1.1 | Preview 3D no Stage | |
 | 2 | Static mesh + materiais + texturas | 🟡 import e colisão prontos; falta o comparativo visual (LODs sem asset de teste) |
-| 3 | Cenas | Level de teste reconstruído |
+| 3 | Cenas | 🟡 Paladin_overview reconstruído (1,6 cm); falta Landscape e fog/céu |
