@@ -1,0 +1,9 @@
+{
+  "name": "UE2Unity.Editor",
+  "rootNamespace": "UE2Unity.Editor",
+  "references": [],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": false
+}

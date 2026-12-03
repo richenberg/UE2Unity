@@ -1,0 +1,90 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+
+namespace UE2Unity.Editor.Unreal
+{
+    public enum LogLevel { Info, Warning, Error }
+
+    /// <summary>Runs a Python script inside a headless Unreal Editor and streams its log to the main thread.</summary>
+    public sealed class UnrealProcess
+    {
+        readonly ConcurrentQueue<(LogLevel, string)> _pending = new();
+        Process _proc;
+
+        public event Action<LogLevel, string> Log;
+        public bool IsRunning => _proc != null && !_proc.HasExited;
+
+        public Task<int> RunPythonAsync(string engineRoot, string uproject, string scriptPath,
+            IDictionary<string, string> env, CancellationToken ct = default)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = UnrealLocator.EditorCmdPath(engineRoot),
+                Arguments = $"\"{uproject}\" -run=pythonscript \"-script={scriptPath.Replace('\\', '/')}\" " +
+                            "-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities " +
+                            "-unattended -nop4 -nosplash -NullRHI -stdout -FullStdOutLogOutput",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+
+            var tcs = new TaskCompletionSource<int>();
+            _proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            _proc.OutputDataReceived += (_, e) => Enqueue(e.Data);
+            _proc.ErrorDataReceived += (_, e) => Enqueue(e.Data);
+            _proc.Exited += (_, _) =>
+            {
+                try { _proc.WaitForExit(); } catch { /* flushes async stdout */ }
+                tcs.TrySetResult(_proc.ExitCode);
+            };
+
+            EditorApplication.update += Pump;
+            Emit(LogLevel.Info, $"> {psi.FileName} {psi.Arguments}");
+            _proc.Start();
+            _proc.BeginOutputReadLine();
+            _proc.BeginErrorReadLine();
+
+            ct.Register(Cancel);
+            return Finish(tcs.Task);
+        }
+
+        // Called from the main thread; Unity's sync context resumes us there.
+        async Task<int> Finish(Task<int> exited)
+        {
+            try { return await exited; }
+            finally { Pump(); EditorApplication.update -= Pump; }
+        }
+
+        public void Cancel()
+        {
+            try { if (IsRunning) _proc.Kill(); } catch { /* already gone */ }
+        }
+
+        void Enqueue(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            // Keep the console readable: only our lines, warnings and errors.
+            var lvl = line.Contains("Error:") || line.Contains("LogPython: Error") ? LogLevel.Error
+                    : line.Contains("Warning:") ? LogLevel.Warning : LogLevel.Info;
+            if (lvl == LogLevel.Info && !line.Contains("[UE2Unity]") && !line.Contains("LogInit: Display: Success")) return;
+            _pending.Enqueue((lvl, StripTimestamp(line)));
+        }
+
+        static string StripTimestamp(string l) =>
+            l.StartsWith("[") && l.IndexOf(']', l.IndexOf(']') + 1) is var i and > 0 ? l[(i + 1)..] : l;
+
+        void Pump()
+        {
+            while (_pending.TryDequeue(out var item)) Emit(item.Item1, item.Item2);
+        }
+
+        void Emit(LogLevel l, string m) => Log?.Invoke(l, m);
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "com.metal.ue2unity",
+  "version": "0.1.0",
+  "displayName": "UE2Unity",
+  "description": "Convert Unreal Engine 5 assets (animations, skeletal/static meshes, materials, levels) into Unity URP projects.",
+  "unity": "6000.0",
+  "author": { "name": "metal" }
+}

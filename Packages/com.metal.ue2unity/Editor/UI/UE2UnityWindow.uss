@@ -1,0 +1,123 @@
+/* UE2Unity - dark theme (Rive-like). Tokens documented in docs/07-ui.md */
+.ue-root {
+    --bg-0: #141414; --bg-1: #1C1C1C; --bg-2: #262626; --border: #2E2E2E;
+    --text: #E6E6E6; --text-dim: #8A8A8A; --accent: #3B82F6; --ok: #34D399; --error: #F87171; --warn: #FBBF24;
+    flex-grow: 1;
+    background-color: var(--bg-0);
+    color: var(--text);
+    font-size: 12px;
+}
+
+/* ---------- topbar ---------- */
+.ue-topbar {
+    flex-direction: row; align-items: center; height: 40px; padding: 0 8px;
+    background-color: var(--bg-1); border-bottom-width: 1px; border-bottom-color: var(--border);
+}
+.ue-logo { -unity-font-style: bold; font-size: 14px; margin-right: 12px; color: var(--text); }
+.ue-spacer { flex-grow: 1; }
+.ue-field { flex-direction: row; align-items: center; margin-right: 8px; }
+.ue-field-label { color: var(--text-dim); margin-right: 4px; }
+.ue-path {
+    min-width: 260px; max-width: 420px; height: 24px; padding: 0 8px; -unity-text-align: middle-left;
+    background-color: var(--bg-2); border-radius: 4px; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis;
+}
+.ue-chip {
+    height: 20px; padding: 0 8px; margin-left: 6px; border-radius: 10px; -unity-text-align: middle-center;
+    background-color: var(--bg-2); color: var(--text-dim); font-size: 11px;
+}
+.ue-chip--ok { color: var(--ok); }
+.ue-chip--error { color: var(--error); }
+
+.ue-btn {
+    height: 26px; padding: 0 12px; margin: 0 0 0 6px; border-radius: 4px; border-width: 1px;
+    border-color: var(--border); background-color: var(--bg-2); color: var(--text);
+}
+.ue-btn:hover { background-color: #303030; }
+.ue-btn:disabled { color: #555555; }
+.ue-btn--primary { background-color: var(--accent); border-color: var(--accent); color: #FFFFFF; -unity-font-style: bold; }
+.ue-btn--primary:hover { background-color: #2F6FD8; }
+.ue-btn--icon { width: 26px; padding: 0; }
+
+/* ---------- panels ---------- */
+.ue-main { flex-grow: 1; flex-direction: row; }
+.ue-panel { background-color: var(--bg-1); border-color: var(--border); }
+.ue-panel-header {
+    height: 30px; padding: 0 10px; flex-direction: row; align-items: center;
+    -unity-font-style: bold; color: var(--text); border-bottom-width: 1px; border-bottom-color: var(--border);
+}
+.ue-left { width: 300px; border-right-width: 1px; }
+.ue-center { flex-grow: 1; background-color: var(--bg-0); }
+.ue-right { width: 280px; border-left-width: 1px; }
+
+.ue-search {
+    margin: 6px 8px; height: 24px;
+}
+.ue-search > .unity-base-text-field__input, .ue-search .unity-text-field__input {
+    background-color: var(--bg-2); border-width: 0; border-radius: 4px; color: var(--text); padding-left: 8px;
+}
+.ue-filters { flex-direction: row; flex-wrap: wrap; padding: 0 8px 6px 8px; }
+.ue-filter {
+    height: 20px; padding: 0 8px; margin: 0 4px 4px 0; border-radius: 10px; border-width: 1px;
+    border-color: var(--border); background-color: transparent; color: var(--text-dim); font-size: 11px;
+}
+.ue-filter--on { background-color: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+
+/* ---------- tree ---------- */
+.ue-tree { flex-grow: 1; }
+.ue-row { flex-direction: row; align-items: center; height: 22px; }
+.ue-row Toggle { margin: 0 4px 0 0; }
+.ue-row-icon { width: 14px; height: 14px; margin-right: 6px; border-radius: 3px; }
+.ue-row-name { flex-grow: 1; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.ue-row--folder .ue-row-name { color: var(--text-dim); -unity-font-style: bold; }
+.ue-row-type { color: var(--text-dim); font-size: 10px; margin-right: 6px; }
+.ue-tree .unity-collection-view__item--selected { background-color: #1E3A66; }
+.ue-tree .unity-collection-view__item:hover { background-color: var(--bg-2); }
+
+/* type colors */
+.t-AnimSequence, .t-AnimMontage { background-color: #34D399; }
+.t-BlendSpace, .t-BlendSpace1D, .t-AimOffsetBlendSpace, .t-AimOffsetBlendSpace1D { background-color: #2DD4BF; }
+.t-SkeletalMesh, .t-Skeleton, .t-PhysicsAsset, .t-AnimBlueprint { background-color: #F472B6; }
+.t-StaticMesh { background-color: #60A5FA; }
+.t-Material, .t-MaterialInstanceConstant { background-color: #FBBF24; }
+.t-Texture2D { background-color: #A78BFA; }
+.t-World { background-color: #F87171; }
+.t-Other { background-color: #555555; }
+.t-Folder { background-color: transparent; border-width: 1px; border-color: #666666; }
+
+/* ---------- stage ---------- */
+.ue-stage { flex-grow: 1; align-items: center; justify-content: center; }
+.ue-empty { color: var(--text-dim); -unity-text-align: middle-center; white-space: normal; max-width: 360px; }
+.ue-card {
+    width: 420px; padding: 20px; border-radius: 8px; background-color: var(--bg-1);
+    border-width: 1px; border-color: var(--border);
+}
+.ue-card-badge { height: 6px; width: 48px; border-radius: 3px; margin-bottom: 12px; }
+.ue-card-title { font-size: 18px; -unity-font-style: bold; color: var(--text); margin-bottom: 2px; }
+.ue-card-sub { color: var(--text-dim); margin-bottom: 14px; white-space: normal; }
+
+/* ---------- inspector ---------- */
+.ue-prop { flex-direction: row; padding: 4px 10px; min-height: 22px; }
+.ue-prop-key { width: 110px; color: var(--text-dim); }
+.ue-prop-val { flex-grow: 1; flex-shrink: 1; color: var(--text); white-space: normal; }
+.ue-section { padding: 8px 10px 4px 10px; color: var(--text-dim); font-size: 10px; -unity-font-style: bold; }
+
+/* ---------- bottom ---------- */
+.ue-bottom { height: 170px; border-top-width: 1px; }
+.ue-tabs { flex-direction: row; height: 28px; border-bottom-width: 1px; border-bottom-color: var(--border); padding-left: 6px; }
+.ue-tab {
+    padding: 0 10px; -unity-text-align: middle-center; color: var(--text-dim);
+    border-bottom-width: 2px; border-bottom-color: transparent;
+}
+.ue-tab--on { color: var(--text); border-bottom-color: var(--accent); }
+.ue-console { flex-grow: 1; padding: 4px 10px; }
+.ue-log { font-size: 11px; white-space: normal; color: var(--text-dim); }
+.ue-log--warning { color: var(--warn); }
+.ue-log--error { color: var(--error); }
+.ue-log--ok { color: var(--ok); }
+
+.ue-status {
+    height: 22px; flex-direction: row; align-items: center; padding: 0 10px;
+    background-color: var(--bg-1); border-top-width: 1px; border-top-color: var(--border);
+    color: var(--text-dim); font-size: 11px;
+}
