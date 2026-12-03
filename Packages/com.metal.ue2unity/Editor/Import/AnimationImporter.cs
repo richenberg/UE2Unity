@@ -26,7 +26,7 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
-        public const int ImporterVersion = 5;   // 5: Unity auto humanoid mapping
+        public const int ImporterVersion = 6;   // 6: BlendSpaces + Montages
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {
@@ -58,6 +58,14 @@ namespace UE2Unity.Editor.Import
 
             // Pass 2: animations.
             CopyBatch(stagingDir, anims, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Animações"));
+
+            // Pass 3: BlendSpaces / Montages (built from the clips above).
+            var composites = m.assets.Where(a => a.status == "ok" && (a.type == "BlendSpace" || a.type == "BlendSpace1D" || a.type == "AnimMontage")).ToList();
+            if (composites.Count > 0)
+            {
+                progress?.Invoke(1f, "BlendSpaces e Montages");
+                CompositeImporter.Import(composites, unityPathOf, outRoot, state, rulesChanged, report);
+            }
 
             File.WriteAllText(statePath, JsonUtility.ToJson(state, true));
             AssetDatabase.ImportAsset(statePath);

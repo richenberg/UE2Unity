@@ -9,6 +9,7 @@ Input  (env): UE2UNITY_IN  = selection json  {"assets": ["/Game/..."], "includeD
 import hashlib
 import json
 import os
+import re
 import time
 import traceback
 
@@ -152,6 +153,83 @@ def anim_metadata(anim):
     return meta
 
 
+BLEND_SPACES = ("BlendSpace", "BlendSpace1D")
+AIM_OFFSETS = ("AimOffsetBlendSpace", "AimOffsetBlendSpace1D")
+
+
+def getp(obj, name, default=None):
+    try:
+        return obj.get_editor_property(name)
+    except Exception:
+        return default
+
+
+def obj_pkg(obj):
+    """UObject -> '/Game/X/Y' package path."""
+    return obj.get_path_name().split(".")[0] if obj else None
+
+
+def blendspace_metadata(bs, is_1d):
+    params = bs.get_editor_property("blend_parameters")
+    axes = []
+    for i in range(1 if is_1d else 2):
+        bp = params[i]
+        axes.append({
+            "name": str(bp.get_editor_property("display_name")) or ("X" if i == 0 else "Y"),
+            "min": bp.get_editor_property("min"),
+            "max": bp.get_editor_property("max"),
+        })
+    samples = []
+    for s in bs.get_editor_property("sample_data"):
+        anim = s.get_editor_property("animation")
+        if anim is None:
+            continue
+        v = s.get_editor_property("sample_value")
+        samples.append({"anim": obj_pkg(anim), "x": v.x, "y": v.y, "rate": s.get_editor_property("rate_scale")})
+    return {"axes": axes, "samples": samples}
+
+
+def montage_metadata(montage, tmp_dir):
+    """Segments come from slot tracks; section times are not exposed to Python, so we
+    read them from the montage's T3D text export (LinkValue is omitted when 0)."""
+    segments = []
+    for track in montage.get_editor_property("slot_anim_tracks"):
+        for seg in track.get_editor_property("anim_track").get_editor_property("anim_segments"):
+            ref = seg.get_editor_property("anim_reference")
+            segments.append({
+                "slot": str(track.get_editor_property("slot_name")),
+                "anim": obj_pkg(ref),
+                "start": getp(seg, "start_pos", 0.0),
+                "animStart": getp(seg, "anim_start_time", 0.0),
+                "animEnd": getp(seg, "anim_end_time", 0.0),
+                "rate": getp(seg, "anim_play_rate", 1.0),
+            })
+    sections = []
+    t3d = os.path.join(tmp_dir, "montage.t3d")
+    task = unreal.AssetExportTask()
+    task.set_editor_property("object", montage)
+    task.set_editor_property("filename", t3d)
+    task.set_editor_property("automated", True)
+    task.set_editor_property("prompt", False)
+    if unreal.Exporter.run_asset_export_task(task) and os.path.exists(t3d):
+        with open(t3d, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line.startswith("CompositeSections("):
+                    continue
+                name = re.search(r'SectionName="([^"]*)"', line)
+                link = re.search(r"LinkValue=([-0-9.eE]+)", line)
+                nxt = re.search(r'NextSectionName="([^"]*)"', line)
+                sections.append({
+                    "name": name.group(1) if name else "Section",
+                    "time": float(link.group(1)) if link else 0.0,
+                    "next": nxt.group(1) if nxt else "",
+                })
+        os.remove(t3d)
+    sections.sort(key=lambda s: s["time"])
+    return {"segments": segments, "sections": sections, "length": montage.get_play_length()}
+
+
 def pick_reference_meshes(registry_assets, skeletons, selected):
     """For each skeleton choose the skeletal mesh that defines its Unity Avatar."""
     by_skel = {}
@@ -212,6 +290,27 @@ def main():
     to_export = set(selected)
     if include_deps:
         to_export.update(ref_mesh.values())
+        # Animations referenced by selected BlendSpaces / Montages.
+        for p in list(selected):
+            ad = by_path.get(p)
+            if ad is None:
+                continue
+            c = class_name(ad)
+            try:
+                if c in BLEND_SPACES:
+                    for s in unreal.load_asset(object_path(p)).get_editor_property("sample_data"):
+                        a = s.get_editor_property("animation")
+                        if a:
+                            to_export.add(obj_pkg(a))
+                elif c == "AnimMontage":
+                    m = unreal.load_asset(object_path(p))
+                    for track in m.get_editor_property("slot_anim_tracks"):
+                        for seg in track.get_editor_property("anim_track").get_editor_property("anim_segments"):
+                            r = seg.get_editor_property("anim_reference")
+                            if r:
+                                to_export.add(obj_pkg(r))
+            except Exception as e:
+                warn("dependency scan failed for %s: %s" % (p, e))
 
     manifest = {
         "version": SCHEMA_VERSION,
@@ -222,7 +321,7 @@ def main():
         "assets": [],
     }
 
-    order = {"SkeletalMesh": 0, "AnimSequence": 1}
+    order = {"SkeletalMesh": 0, "AnimSequence": 1, "BlendSpace": 2, "BlendSpace1D": 2, "AnimMontage": 3}
     items = sorted((p for p in to_export if p in by_path), key=lambda p: (order.get(class_name(by_path[p]), 9), p))
     total = len(items)
     t0 = time.time()
@@ -250,6 +349,20 @@ def main():
                 entry["skeleton"] = skeleton_of(ad)
                 entry["referenceMesh"] = ref_mesh.get(entry["skeleton"])
                 entry.update(anim_metadata(obj))
+
+            elif cls in BLEND_SPACES:
+                obj = unreal.load_asset(object_path(pkg))
+                entry["skeleton"] = skeleton_of(ad)
+                entry.update(blendspace_metadata(obj, cls == "BlendSpace1D"))
+
+            elif cls in AIM_OFFSETS:
+                entry["status"] = "skipped"
+                entry["reason"] = "Aim Offsets are additive mesh-space poses; not supported by Unity Humanoid"
+
+            elif cls == "AnimMontage":
+                obj = unreal.load_asset(object_path(pkg))
+                entry["skeleton"] = skeleton_of(ad)
+                entry.update(montage_metadata(obj, out_dir))
 
             elif cls == "Skeleton":
                 entry["status"] = "skipped"

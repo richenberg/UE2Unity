@@ -45,7 +45,20 @@ namespace UE2Unity.Editor.Model
         public float[] rootDelta;
         public List<NotifyInfo> notifies = new();
         public List<string> curves = new();
+
+        // BlendSpace / BlendSpace1D
+        public List<AxisInfo> axes = new();
+        public List<BlendSampleInfo> samples = new();
+
+        // AnimMontage
+        public List<SegmentInfo> segments = new();
+        public List<SectionInfo> sections = new();
     }
+
+    [Serializable] public sealed class AxisInfo { public string name; public float min; public float max; }
+    [Serializable] public sealed class BlendSampleInfo { public string anim; public float x; public float y; public float rate = 1f; }
+    [Serializable] public sealed class SegmentInfo { public string slot; public string anim; public float start; public float animStart; public float animEnd; public float rate = 1f; }
+    [Serializable] public sealed class SectionInfo { public string name; public float time; public string next; }
 
     [Serializable]
     public sealed class NotifyInfo
