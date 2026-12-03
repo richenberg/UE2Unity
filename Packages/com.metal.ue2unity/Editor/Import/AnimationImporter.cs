@@ -26,11 +26,12 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
+        public const int ImporterVersion = 2;   // 2: bakeAxisConversion + root motion modes
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {
             var report = new ImportReport();
-            var outRoot = $"{s.outputRoot.TrimEnd('/')}/{m.project}";
+            var outRoot = s.outputRoot.TrimEnd('/');   // mirrors /Game directly under the output root
             report.OutputFolder = outRoot;
             Directory.CreateDirectory(outRoot);
 
@@ -39,6 +40,8 @@ namespace UE2Unity.Editor.Import
 
             var ok = m.assets.Where(a => a.status == "ok" && !string.IsNullOrEmpty(a.file)).ToList();
             foreach (var a in m.assets.Where(a => a.status == "error")) report.Error($"{a.uePath}: {a.reason}");
+            var rulesChanged = state.importerVersion != ImporterVersion;
+            state.importerVersion = ImporterVersion;
 
             // uePath -> unity asset path, for avatar lookups
             var unityPathOf = new Dictionary<string, string>();
@@ -50,11 +53,11 @@ namespace UE2Unity.Editor.Import
             int done = 0, total = ok.Count;
 
             // Pass 1: meshes (avatars must exist before animations import).
-            var changedMeshes = CopyBatch(stagingDir, meshes, unityPathOf, state, report, s, m, () => progress?.Invoke((float)++done / total, "Meshes"));
+            var changedMeshes = CopyBatch(stagingDir, meshes, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Meshes"));
             foreach (var path in changedMeshes) ApplyHumanMapIfNeeded(path, s, report);
 
             // Pass 2: animations.
-            CopyBatch(stagingDir, anims, unityPathOf, state, report, s, m, () => progress?.Invoke((float)++done / total, "Animações"));
+            CopyBatch(stagingDir, anims, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Animações"));
 
             File.WriteAllText(statePath, JsonUtility.ToJson(state, true));
             AssetDatabase.ImportAsset(statePath);
@@ -69,7 +72,7 @@ namespace UE2Unity.Editor.Import
         }
 
         static List<string> CopyBatch(string stagingDir, List<ManifestAsset> items, Dictionary<string, string> unityPathOf,
-            ConversionState state, ImportReport report, UE2UnitySettings s, Manifest m, Action tick)
+            ConversionState state, ImportReport report, UE2UnitySettings s, bool rulesChanged, Action tick)
         {
             var changed = new List<string>();
             try
@@ -82,7 +85,7 @@ namespace UE2Unity.Editor.Import
                     var prev = state.Get(a.uePath);
                     var exists = File.Exists(dst);
                     if (prev != null && prev.editedInUnity && exists) { report.Protected++; continue; }
-                    if (prev != null && exists && prev.hash == a.hash && !string.IsNullOrEmpty(a.hash)) { report.Unchanged++; continue; }
+                    if (!rulesChanged && prev != null && exists && prev.hash == a.hash && !string.IsNullOrEmpty(a.hash)) { report.Unchanged++; continue; }
 
                     var src = Path.Combine(stagingDir, a.file);
                     if (!File.Exists(src)) { report.Error($"{a.uePath}: FBX não encontrado no staging"); continue; }
@@ -169,7 +172,7 @@ namespace UE2Unity.Editor.Import
 
             mi.globalScale = 1f;
             mi.useFileScale = true;      // UE exports cm; Unity converts units
-            mi.bakeAxisConversion = false;
+            mi.bakeAxisConversion = true;  // UE is Z-up: bake the conversion into mesh/clips instead of a -90° root rotation
 
             if (a.type == "SkeletalMesh")
             {
@@ -197,7 +200,7 @@ namespace UE2Unity.Editor.Import
                 {
                     mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
                 }
-                if (!human && a.rootMoves && job.Settings.autoRootMotion) mi.motionNodeName = "root";
+                if (!human && UsesRootMotion(a, job.Settings)) mi.motionNodeName = "root";
                 mi.animationCompression = ModelImporterAnimationCompression.Optimal;
             }
         }
@@ -220,14 +223,22 @@ namespace UE2Unity.Editor.Import
             clip.loopTime = LoopHints.Any(lower.Contains);
             clip.loopPose = false;
 
-            // Root motion: moving root => let it drive the GameObject; in-place => bake into pose.
-            var useRootMotion = s.autoRootMotion && a.rootMoves;
-            clip.lockRootRotation = !useRootMotion;
-            clip.lockRootHeightY = !useRootMotion;
-            clip.lockRootPositionXZ = !useRootMotion;
+            // Rotation and height are always baked into the pose (no drifting/flying);
+            // horizontal motion is either extracted as root motion or removed (in place).
+            clip.lockRootRotation = true;
             clip.keepOriginalOrientation = true;
+            clip.lockRootHeightY = true;
             clip.keepOriginalPositionY = true;
-            clip.keepOriginalPositionXZ = true;
+            if (UsesRootMotion(a, s))
+            {
+                clip.lockRootPositionXZ = false;        // extracted: moves the GameObject when Animator.applyRootMotion
+                clip.keepOriginalPositionXZ = true;
+            }
+            else
+            {
+                clip.lockRootPositionXZ = true;         // bake into pose based on center of mass => stays in place
+                clip.keepOriginalPositionXZ = false;
+            }
 
             if (s.importNotifiesAsEvents && a.notifies != null && a.length > 0)
             {
@@ -244,5 +255,12 @@ namespace UE2Unity.Editor.Import
 
             mi.clipAnimations = new[] { clip };
         }
+
+        static bool UsesRootMotion(ManifestAsset a, UE2UnitySettings s) => s.rootMotion switch
+        {
+            RootMotionMode.SempreNoLugar => false,
+            RootMotionMode.SempreRootMotion => true,
+            _ => a.rootMoves,
+        };
     }
 }

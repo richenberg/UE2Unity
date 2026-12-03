@@ -59,6 +59,7 @@ namespace UE2Unity.Editor.Model
     [Serializable]
     public sealed class ConversionState
     {
+        public int importerVersion;   // bumped when import rules change => everything reimports
         public List<StateEntry> entries = new();
 
         public StateEntry Get(string uePath) => entries.Find(e => e.uePath == uePath);

@@ -141,7 +141,7 @@ namespace UE2Unity.Editor.UI
                     _next.SetEnabled(!_scanning && n > 0);
                     break;
                 case 2:
-                    _footerInfo.text = $"Destino: {S.outputRoot}/{_registry?.project}";
+                    _footerInfo.text = $"Destino: {S.outputRoot}";
                     _next.text = "Avançar";
                     _next.SetEnabled(true);
                     break;
@@ -368,14 +368,15 @@ namespace UE2Unity.Editor.UI
 
             var dest = new TextField { value = S.outputRoot };
             dest.RegisterValueChangedCallback(e => { S.outputRoot = e.newValue; S.Save(); UpdateFooter(); });
-            form.Add(Option("Pasta de destino", "Dentro de Assets/. Cada projeto Unreal ganha uma subpasta.", dest));
+            form.Add(Option("Pasta de destino", "Dentro de Assets/. As pastas espelham o /Game da Unreal.", dest));
 
             var rig = new EnumField(S.defaultRig);
             rig.RegisterValueChangedCallback(e => { S.defaultRig = (RigMode)e.newValue; S.Save(); });
             form.Add(Option("Tipo de rig", "Humanoid permite retarget entre personagens (mapa de ossos do Mannequin UE5). Generic mantém o esqueleto original.", rig));
 
-            form.Add(Option("Root motion automático", "Detecta se o osso root se move. Se sim, usa root motion; se não, faz Bake Into Pose.",
-                BoolToggle(S.autoRootMotion, v => S.autoRootMotion = v)));
+            var rm = new EnumField(S.rootMotion);
+            rm.RegisterValueChangedCallback(e => { S.rootMotion = (RootMotionMode)e.newValue; S.Save(); });
+            form.Add(Option("Root motion", "Automático: usa root motion quando o osso root se move na Unreal. Sempre no lugar: o personagem anima parado (bom para controllers por código).", rm));
             form.Add(Option("Notifies → Animation Events", "Cada Anim Notify vira um evento OnUENotify(string) no clip.",
                 BoolToggle(S.importNotifiesAsEvents, v => S.importNotifiesAsEvents = v)));
             form.Add(Option("Incluir dependências", "Skeleton e mesh das animações entram mesmo sem estarem marcados.",
@@ -406,8 +407,8 @@ namespace UE2Unity.Editor.UI
         {
             if (_lastReport != null && !_converting) { RenderReport(); return; }
             _body.Add(Text(_converting ? "Convertendo…" : "Pronto para converter", "ue-title"));
-            _body.Add(Text($"{_registry?.project} → {S.outputRoot}/{_registry?.project}", "ue-subtitle"));
-            var pane = Div("ue-pane", "ue-pane--side"); pane.style.width = StyleKeyword.Auto; pane.style.maxWidth = 560;
+            _body.Add(Text($"{_registry?.project} → {S.outputRoot}", "ue-subtitle"));
+            var pane = Div("ue-pane", "ue-pane--side", "ue-pane--wide");
             foreach (var g in _tree.CheckedAssets.GroupBy(a => a.type).OrderByDescending(g => g.Count()))
             {
                 var r = Div("ue-stat");
@@ -417,10 +418,10 @@ namespace UE2Unity.Editor.UI
             }
             pane.Add(Div("ue-hr"));
             pane.Add(KV("Rig", S.defaultRig.ToString()));
-            pane.Add(KV("Root motion", S.autoRootMotion ? "Automático" : "Desligado"));
+            pane.Add(KV("Root motion", ObjectNames.NicifyVariableName(S.rootMotion.ToString())));
             pane.Add(KV("Notifies", S.importNotifiesAsEvents ? "Animation Events" : "Ignorados"));
             _body.Add(pane);
-            _body.Add(LogBox(false));
+            _body.Add(LogBox(false, grow: true));
         }
 
         void RenderReport()
@@ -429,7 +430,7 @@ namespace UE2Unity.Editor.UI
             _body.Add(Text(r.Failed == 0 ? "Conversão concluída" : "Conversão concluída com erros", "ue-title"));
             _body.Add(Text(r.OutputFolder, "ue-subtitle"));
 
-            var pane = Div("ue-pane", "ue-pane--side"); pane.style.width = StyleKeyword.Auto; pane.style.maxWidth = 560;
+            var pane = Div("ue-pane", "ue-pane--side", "ue-pane--wide");
             pane.Add(Stat("Criados", r.Created)); pane.Add(Stat("Atualizados", r.Updated));
             pane.Add(Stat("Sem mudanças", r.Unchanged)); pane.Add(Stat("Protegidos (editados na Unity)", r.Protected));
             pane.Add(Stat("Erros", r.Failed));
@@ -445,7 +446,7 @@ namespace UE2Unity.Editor.UI
 
             foreach (var (err, msg) in r.Messages) _log.Add((err ? LogLevel.Error : LogLevel.Info, msg, false));
             r.Messages.Clear();
-            _body.Add(LogBox(false));
+            _body.Add(LogBox(false, grow: true));
         }
 
         static VisualElement Stat(string k, int v)
@@ -509,9 +510,10 @@ namespace UE2Unity.Editor.UI
 
         // ------------------------------------------------------------------ log
 
-        VisualElement LogBox(bool collapsedIfEmpty)
+        VisualElement LogBox(bool collapsedIfEmpty, bool grow = false)
         {
             var box = new ScrollView(); box.AddToClassList("ue-log-box");
+            if (grow) box.AddToClassList("ue-log-box--grow");
             if (collapsedIfEmpty && _log.Count == 0) box.AddToClassList("ue-log-box--collapsed");
             foreach (var (l, m, ok) in _log) box.Add(LogLine(l, m, ok));
             _logBox = box;
