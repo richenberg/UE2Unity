@@ -80,9 +80,17 @@ namespace UE2Unity.Editor.Import
                         }
                     }
 
-                    foreach (var l in w.lights ?? new List<SceneLight>()) AddLight(l, root.transform);
-                    foreach (var tx in w.texts ?? new List<SceneText>()) AddText(tx, root.transform);
                     AddPostProcess(root.transform);
+                    var prevActive = SceneManager.GetActiveScene();
+                    SceneManager.SetActiveScene(scene);   // RenderSettings belong to the active scene
+                    foreach (var l in w.lights ?? new List<SceneLight>()) AddLight(l, root.transform);
+                    if (w.lights?.Any(l => l.type == "Sky") == true) SetSky(dst.Substring(0, dst.Length - 6) + "_Sky.mat");
+                    var probe = AddReflectionProbe(root.transform);
+                    // Rendering only works once the import has finished, so meter afterwards.
+                    pendingProfile?.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true).postExposure.Override(0f);
+                    if (probe != null) { var at = probe.transform.position; var name = w.name; var path = dst; MeterLater(path, at, name, 0, true); }
+                    if (prevActive.IsValid() && prevActive != scene && prevActive.isLoaded) SceneManager.SetActiveScene(prevActive);
+                    foreach (var tx in w.texts ?? new List<SceneText>()) AddText(tx, root.transform);
 
                     if (pendingProfile != null)
                     {
@@ -124,9 +132,20 @@ namespace UE2Unity.Editor.Import
                 var om = AssetDatabase.LoadAssetAtPath<Material>(op);
                 if (dm != null && om != null) swap.TryAdd(dm, om);
             }
-            if (swap.Count == 0) return;
+            // Submeshes follow UE slot order, so assign by index; that also covers slots whose default
+            // material was never exported (engine materials such as WorldGridMaterial).
             foreach (var r in go.GetComponentsInChildren<Renderer>())
-                r.sharedMaterials = r.sharedMaterials.Select(m => m != null && swap.TryGetValue(m, out var o) ? o : m).ToArray();
+            {
+                var mats = r.sharedMaterials;
+                if (mats.Length == meshAsset.materials.Count)
+                {
+                    for (int i = 0; i < mats.Length && i < a.materials.Count; i++)
+                        if (!string.IsNullOrEmpty(a.materials[i]) && unityPathOf.TryGetValue(a.materials[i], out var op) &&
+                            AssetDatabase.LoadAssetAtPath<Material>(op) is { } om) mats[i] = om;
+                }
+                else mats = mats.Select(m => m != null && swap.TryGetValue(m, out var o) ? o : m).ToArray();
+                r.sharedMaterials = mats;
+            }
         }
 
         static void AddText(SceneText t, Transform parent)
@@ -163,6 +182,136 @@ namespace UE2Unity.Editor.Import
         }
 
         static UnityEngine.Rendering.VolumeProfile pendingProfile;
+
+        /// <summary>UE metals reflect the level around them (Lumen / captured sky). Without a probe Unity
+        /// reflects the bare skybox, whose dark lower half makes polished armor look black.</summary>
+        static ReflectionProbe AddReflectionProbe(Transform root)
+        {
+            var rs = root.GetComponentsInChildren<Renderer>();
+            if (rs.Length == 0) return null;
+            var b = rs[0].bounds;
+            foreach (var r in rs.Skip(1)) b.Encapsulate(r.bounds);
+            var go = new GameObject("ReflectionProbe");
+            go.transform.SetParent(root, false);
+            go.transform.position = new Vector3(b.center.x, b.min.y + 1.6f, b.center.z);   // about eye height
+            var p = go.AddComponent<ReflectionProbe>();
+            p.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
+            p.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
+            p.size = b.size + Vector3.one;
+            p.center = b.center - go.transform.position;
+            p.boxProjection = true;
+            p.resolution = 256;
+            p.hdr = true;
+            return p;
+        }
+
+        /// <summary>
+        /// UE auto exposure (eye adaptation) brings the average scene luminance to ~18% grey; URP has none,
+        /// so a UE level looks far darker. Render a 360° view without post-processing from the probe point,
+        /// take the log-average luminance and bake the difference in as a fixed post exposure.
+        /// </summary>
+        /// <summary>Renders come out black until the editor has ticked a few frames after the import,
+        /// so retry every half second for up to 30 s.</summary>
+        static void MeterLater(string scenePath, Vector3 at, string level, int attempt = 0, bool defer = false)
+        {
+            if (defer)
+            {
+                double due = EditorApplication.timeSinceStartup + 0.5;
+                void Tick()
+                {
+                    if (EditorApplication.timeSinceStartup < due) return;
+                    EditorApplication.update -= Tick;
+                    MeterLater(scenePath, at, level, attempt);
+                }
+                EditorApplication.update += Tick;
+                return;
+            }
+            var sc = SceneManager.GetSceneByPath(scenePath);
+            bool opened = !(sc.IsValid() && sc.isLoaded);
+            if (opened) sc = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+            try
+            {
+                var profile = sc.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<UnityEngine.Rendering.Volume>())
+                    .Select(v => v.sharedProfile).FirstOrDefault(p => p != null);
+                if (profile == null) return;
+                var r = new ImportReport();
+                if (!MatchAutoExposure(at, profile, r, level, attempt >= 60))
+                {
+                    MeterLater(scenePath, at, level, attempt + 1, true);
+                    return;
+                }
+                foreach (var (_, m) in r.Messages) Debug.Log("[UE2Unity] " + m);
+                EditorUtility.SetDirty(profile);
+                foreach (var c in profile.components) EditorUtility.SetDirty(c);
+                AssetDatabase.SaveAssets();
+            }
+            finally { if (opened) EditorSceneManager.CloseScene(sc, true); }
+        }
+
+        static bool MatchAutoExposure(Vector3 at, UnityEngine.Rendering.VolumeProfile profile, ImportReport report, string level, bool last)
+        {
+            const int Size = 128;
+            bool asyncWas = ShaderUtil.allowAsyncCompilation;
+            var go = new GameObject("UE2Unity_ExposureCam");   // no HideAndDontSave: URP skips hidden cameras
+            var rt = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGBHalf);
+            var tex = new Texture2D(Size, Size, TextureFormat.RGBAHalf, false, true);
+            try
+            {
+                // New materials compile asynchronously in the editor and draw nothing until then.
+                ShaderUtil.allowAsyncCompilation = false;
+                var cam = go.AddComponent<Camera>();
+                cam.fieldOfView = 90; cam.aspect = 1; cam.nearClipPlane = 0.05f; cam.farClipPlane = 1000;
+                cam.allowHDR = true; cam.targetTexture = rt;
+                cam.transform.position = at;
+                var lum = new List<float>(6 * Size * Size);
+                foreach (var dir in new[] { Vector3.forward, Vector3.back, Vector3.left, Vector3.right, Vector3.down, Vector3.up })
+                {
+                    cam.transform.rotation = Quaternion.LookRotation(dir, dir == Vector3.up || dir == Vector3.down ? Vector3.forward : Vector3.up);
+                    cam.Render();
+                    RenderTexture.active = rt;
+                    tex.ReadPixels(new Rect(0, 0, Size, Size), 0, 0);
+                    foreach (var c in tex.GetPixels()) lum.Add(0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b);
+                }
+                RenderTexture.active = null;
+                // Like UE's histogram metering: drop the darkest and brightest 10%, log-average the rest.
+                lum.Sort();
+                int lo = lum.Count / 10, hi = lum.Count * 9 / 10;
+                double sum = 0;
+                for (int i = lo; i < hi; i++) sum += System.Math.Log(Mathf.Max(lum[i], 1e-4f));
+                float avg = (float)System.Math.Exp(sum / (hi - lo));
+                if (avg < 2e-4f) { if (last) report.Info($"{level}: exposure probe rendered black; exposure left at 0 EV."); return last; }
+                float ev = Mathf.Clamp(Mathf.Log(0.18f / avg, 2), -4f, 6f);
+                if (!profile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var ca)) ca = profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true);
+                ca.postExposure.Override(ev);
+                report.Info($"{level}: auto exposure matched (avg luminance {avg:F3} -> {ev:+0.0;-0.0} EV).");
+                return true;
+            }
+            finally
+            {
+                ShaderUtil.allowAsyncCompilation = asyncWas;
+                RenderTexture.active = null;
+                Object.DestroyImmediate(go); Object.DestroyImmediate(tex); rt.Release(); Object.DestroyImmediate(rt);
+            }
+        }
+
+        /// <summary>UE SkyLight captures a bright, neutral environment; Unity's default skybox has a dark ground.</summary>
+        static void SetSky(string path)
+        {
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(Shader.Find("Skybox/Procedural"));
+                AssetDatabase.CreateAsset(mat, path);
+            }
+            mat.SetColor("_GroundColor", new Color(0.45f, 0.45f, 0.45f));
+            mat.SetColor("_SkyTint", new Color(0.5f, 0.55f, 0.6f));
+            mat.SetFloat("_AtmosphereThickness", 0.8f);
+            mat.SetFloat("_Exposure", 1.1f);
+            EditorUtility.SetDirty(mat);
+            RenderSettings.skybox = mat;
+            RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Skybox;
+            DynamicGI.UpdateEnvironment();
+        }
 
         static void AddLight(SceneLight l, Transform parent)
         {
