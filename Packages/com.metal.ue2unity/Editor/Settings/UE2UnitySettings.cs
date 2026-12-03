@@ -6,7 +6,7 @@ namespace UE2Unity.Editor.Settings
 {
     public enum RigMode { Humanoid, Generic }
 
-    public enum RootMotionMode { Automatico, SempreNoLugar, SempreRootMotion }
+    public enum RootMotionMode { Auto, InPlace, RootMotion }
 
     /// <summary>Per-user, per-project settings (stored in UserSettings/, not versioned).</summary>
     [FilePath("UserSettings/UE2UnitySettings.asset", FilePathAttribute.Location.ProjectFolder)]
@@ -24,7 +24,7 @@ namespace UE2Unity.Editor.Settings
         public string outputRoot = "Assets/UE2Unity";
 
         public RigMode defaultRig = RigMode.Humanoid;
-        public RootMotionMode rootMotion = RootMotionMode.Automatico;
+        public RootMotionMode rootMotion = RootMotionMode.Auto;
         public bool includeDependencies = true;
         public bool importNotifiesAsEvents = true;
 

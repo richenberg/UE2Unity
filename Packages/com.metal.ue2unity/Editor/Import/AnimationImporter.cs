@@ -57,7 +57,7 @@ namespace UE2Unity.Editor.Import
             foreach (var path in changedMeshes) ApplyHumanMapIfNeeded(path, s, report);
 
             // Pass 2: animations.
-            CopyBatch(stagingDir, anims, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Animações"));
+            CopyBatch(stagingDir, anims, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Animations"));
 
             // Pass 3: BlendSpaces / Montages (built from the clips above).
             var composites = m.assets.Where(a => a.status == "ok" && (a.type == "BlendSpace" || a.type == "BlendSpace1D" || a.type == "AnimMontage")).ToList();
@@ -96,7 +96,7 @@ namespace UE2Unity.Editor.Import
                     if (!rulesChanged && prev != null && exists && prev.hash == a.hash && !string.IsNullOrEmpty(a.hash)) { report.Unchanged++; continue; }
 
                     var src = Path.Combine(stagingDir, a.file);
-                    if (!File.Exists(src)) { report.Error($"{a.uePath}: FBX não encontrado no staging"); continue; }
+                    if (!File.Exists(src)) { report.Error($"{a.uePath}: FBX missing from staging"); continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(dst));
                     File.Copy(src, dst, true);
 
@@ -132,7 +132,7 @@ namespace UE2Unity.Editor.Import
             var av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
             if (av != null && av.isValid && av.isHuman)
             {
-                report.Info($"{Path.GetFileName(meshPath)}: Avatar Humanoid criado ({mi.humanDescription.human.Length} ossos).");
+                report.Info($"{Path.GetFileName(meshPath)}: Humanoid Avatar created ({mi.humanDescription.human.Length} bones).");
                 return;
             }
 
@@ -141,7 +141,7 @@ namespace UE2Unity.Editor.Import
             var map = HumanBoneMap.UE5Mannequin.Where(kv => boneNames.Contains(kv.Value)).ToList();
             if (map.Count < 15)
             {
-                report.Error($"{Path.GetFileName(meshPath)}: não foi possível criar um Avatar Humanoid — use rig Generic para este esqueleto.");
+                report.Error($"{Path.GetFileName(meshPath)}: could not build a Humanoid Avatar — use the Generic rig for this skeleton.");
                 return;
             }
             hd.human = map.Select(kv => new HumanBone
@@ -152,7 +152,7 @@ namespace UE2Unity.Editor.Import
             mi.SaveAndReimport();
             av = AssetDatabase.LoadAllAssetsAtPath(meshPath).OfType<Avatar>().FirstOrDefault();
             if (av == null || !av.isValid || !av.isHuman) report.Error($"{Path.GetFileName(meshPath)}: falha ao criar Avatar Humanoid.");
-            else report.Info($"{Path.GetFileName(meshPath)}: Avatar Humanoid criado pelo mapa do Mannequin ({map.Count} ossos).");
+            else report.Info($"{Path.GetFileName(meshPath)}: Humanoid Avatar built from the Mannequin map ({map.Count} bones).");
         }
     }
     /// <summary>Applies importer settings to FBX files being imported by AnimationImporter.</summary>
@@ -276,8 +276,8 @@ namespace UE2Unity.Editor.Import
 
         static bool UsesRootMotion(ManifestAsset a, UE2UnitySettings s) => s.rootMotion switch
         {
-            RootMotionMode.SempreNoLugar => false,
-            RootMotionMode.SempreRootMotion => true,
+            RootMotionMode.InPlace => false,
+            RootMotionMode.RootMotion => true,
             _ => a.rootMoves,
         };
     }

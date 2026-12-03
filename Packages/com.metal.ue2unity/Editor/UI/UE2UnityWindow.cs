@@ -17,7 +17,7 @@ namespace UE2Unity.Editor.UI
     {
         const string PackageRoot = "Packages/com.metal.ue2unity";
         const string StyleSheetPath = PackageRoot + "/Editor/UI/UE2UnityWindow.uss";
-        static readonly string[] StepNames = { "Projeto", "Assets", "Opções", "Converter" };
+        static readonly string[] StepNames = { "Project", "Assets", "Options", "Convert" };
 
         int _step;
         Registry _registry;
@@ -69,8 +69,8 @@ namespace UE2Unity.Editor.UI
             var footer = Div("ue-footer");
             _footerInfo = Text("", "ue-footer-info");
             footer.Add(_footerInfo);
-            _back = Btn("Voltar", () => Go(_step - 1));
-            _next = Btn("Avançar", OnNext, "ue-btn--primary");
+            _back = Btn("Back", () => Go(_step - 1));
+            _next = Btn("Next", OnNext, "ue-btn--primary");
             footer.Add(_back); footer.Add(_next);
             root.Add(footer);
 
@@ -128,26 +128,26 @@ namespace UE2Unity.Editor.UI
             {
                 case 0:
                     var info = ProjectInfo(S.uprojectPath);
-                    _footerInfo.text = info == null ? "Selecione um projeto Unreal" :
-                        info.EngineFound ? $"{info.Name}  ·  UE {info.EngineAssociation}" : $"UE {info.EngineAssociation} não encontrada";
-                    _next.text = "Avançar";
+                    _footerInfo.text = info == null ? "Select an Unreal project" :
+                        info.EngineFound ? $"{info.Name}  ·  UE {info.EngineAssociation}" : $"UE {info.EngineAssociation} not found";
+                    _next.text = "Next";
                     _next.SetEnabled(info != null && info.EngineFound);
                     break;
                 case 1:
                     var n = _tree.Checked.Count;
-                    _footerInfo.text = _scanning ? "Escaneando projeto…" :
-                        _registry == null ? "" : $"{n} de {_registry.assets.Count} assets selecionados";
-                    _next.text = "Avançar";
+                    _footerInfo.text = _scanning ? "Scanning project…" :
+                        _registry == null ? "" : $"{n} of {_registry.assets.Count} assets selected";
+                    _next.text = "Next";
                     _next.SetEnabled(!_scanning && n > 0);
                     break;
                 case 2:
-                    _footerInfo.text = $"Destino: {S.outputRoot}";
-                    _next.text = "Avançar";
+                    _footerInfo.text = $"Destination: {S.outputRoot}";
+                    _next.text = "Next";
                     _next.SetEnabled(true);
                     break;
                 case 3:
-                    _footerInfo.text = _converting ? _convertStatus : _lastReport != null ? "Conversão concluída" : $"{_tree.Checked.Count} assets";
-                    _next.text = _converting ? "Convertendo…" : _lastReport != null ? "Converter de novo" : "Converter";
+                    _footerInfo.text = _converting ? _convertStatus : _lastReport != null ? "Conversion finished" : $"{_tree.Checked.Count} assets";
+                    _next.text = _converting ? "Converting…" : _lastReport != null ? "Convert again" : "Convert";
                     _next.SetEnabled(!_converting && _tree.Checked.Count > 0);
                     _back.SetEnabled(!_converting);
                     break;
@@ -158,18 +158,18 @@ namespace UE2Unity.Editor.UI
 
         void RenderProject()
         {
-            _body.Add(Text("Escolha o projeto Unreal", "ue-title"));
-            _body.Add(Text("Projetos encontrados na pasta \"Unreal Projects\" e os usados recentemente.", "ue-subtitle"));
+            _body.Add(Text("Choose the Unreal project", "ue-title"));
+            _body.Add(Text("Projects found in your \"Unreal Projects\" folder and recently opened in Unreal.", "ue-subtitle"));
 
             var list = new ScrollView(); list.AddToClassList("ue-cards");
             var projects = ProjectFinder.Find(S.recentProjects.Prepend(S.uprojectPath).Where(p => !string.IsNullOrEmpty(p)), S.engineRootOverride);
             if (projects.Count == 0)
-                list.Add(Text("Nenhum projeto encontrado automaticamente. Use \"Procurar…\".", "ue-subtitle"));
+                list.Add(Text("No projects found automatically. Use \"Browse…\".", "ue-subtitle"));
             foreach (var p in projects) list.Add(ProjectCard(p));
             _body.Add(list);
 
             var row = Div(); row.style.flexDirection = FlexDirection.Row; row.style.flexShrink = 0;
-            var browse = Btn("Procurar .uproject…", Browse); browse.style.marginLeft = 0;
+            var browse = Btn("Browse .uproject…", Browse); browse.style.marginLeft = 0;
             row.Add(browse);
             _body.Add(row);
         }
@@ -183,7 +183,7 @@ namespace UE2Unity.Editor.UI
             main.Add(Text(p.Name, "ue-card-title"));
             main.Add(Text(p.Path, "ue-card-sub"));
             card.Add(main);
-            var chip = Text(p.EngineFound ? $"UE {p.EngineAssociation}" : $"UE {p.EngineAssociation ?? "?"} não instalada", "ue-chip");
+            var chip = Text(p.EngineFound ? $"UE {p.EngineAssociation}" : $"UE {p.EngineAssociation ?? "?"} not installed", "ue-chip");
             chip.AddToClassList(p.EngineFound ? "ue-chip--ok" : "ue-chip--error");
             chip.tooltip = p.EngineRoot;
             card.Add(chip);
@@ -198,7 +198,7 @@ namespace UE2Unity.Editor.UI
         void Browse()
         {
             var start = string.IsNullOrEmpty(S.uprojectPath) ? "" : Path.GetDirectoryName(S.uprojectPath);
-            var path = EditorUtility.OpenFilePanel("Projeto Unreal", start, "uproject");
+            var path = EditorUtility.OpenFilePanel("Unreal project", start, "uproject");
             if (!string.IsNullOrEmpty(path)) SelectProject(Path.GetFullPath(path));
         }
 
@@ -230,10 +230,10 @@ namespace UE2Unity.Editor.UI
         {
             var head = Div(); head.style.flexDirection = FlexDirection.Row; head.style.flexShrink = 0;
             var titles = Div(); titles.style.flexGrow = 1;
-            titles.Add(Text("Selecione os assets", "ue-title"));
+            titles.Add(Text("Select assets", "ue-title"));
             titles.Add(Text(_registry == null ? "" : $"{_registry.project}  ·  UE {_registry.engine}  ·  {_registry.assets.Count} assets", "ue-subtitle"));
             head.Add(titles);
-            var rescan = Btn("↻ Escanear de novo", Scan, "ue-btn--small"); rescan.SetEnabled(!_scanning);
+            var rescan = Btn("↻ Rescan", Scan, "ue-btn--small"); rescan.SetEnabled(!_scanning);
             head.Add(rescan);
             _body.Add(head);
 
@@ -243,7 +243,7 @@ namespace UE2Unity.Editor.UI
                 var spinner = Div("ue-spinner");
                 spinner.schedule.Execute(() => spinner.style.rotate = new Rotate(new Angle(Time.realtimeSinceStartup * 360f % 360f))).Every(16);
                 busy.Add(spinner);
-                busy.Add(Text("Abrindo a Unreal em segundo plano e lendo o Asset Registry…\nA primeira vez pode levar 1-2 minutos.", "ue-busy-text"));
+                busy.Add(Text("Running Unreal in the background and reading the Asset Registry…\nThe first run can take 1-2 minutes.", "ue-busy-text"));
                 _body.Add(busy);
                 _body.Add(LogBox(true));
                 if (!_scanning) Scan();
@@ -253,7 +253,7 @@ namespace UE2Unity.Editor.UI
             if (_registry.assets.Count == 0)
             {
                 var empty = Div("ue-busy");
-                empty.Add(Text($"Nenhum asset em {_registry.root}.\nAdicione conteúdo ao projeto e escaneie de novo.", "ue-busy-text"));
+                empty.Add(Text($"No assets in {_registry.root}.\nAdd content to the project and rescan.", "ue-busy-text"));
                 _body.Add(empty);
                 return;
             }
@@ -267,7 +267,7 @@ namespace UE2Unity.Editor.UI
             void RefreshSide(AssetTreeView.Node highlighted = null)
             {
                 side.Clear();
-                side.Add(Text("SELECIONADOS", "ue-section"));
+                side.Add(Text("SELECTED", "ue-section"));
                 side.Add(Text(_tree.Checked.Count.ToString(), "ue-big"));
                 foreach (var g in _tree.CheckedAssets.GroupBy(a => a.type).OrderByDescending(g => g.Count()))
                 {
@@ -280,17 +280,17 @@ namespace UE2Unity.Editor.UI
                 }
                 var deps = MissingDependencies().ToList();
                 if (deps.Count > 0 && S.includeDependencies)
-                    side.Add(Text($"+ {deps.Count} skeleton(s) incluído(s) automaticamente", "ue-option-desc"));
+                    side.Add(Text($"+ {deps.Count} skeleton(s) included automatically", "ue-option-desc"));
 
                 if (highlighted != null)
                 {
                     side.Add(Div("ue-hr"));
-                    side.Add(Text(highlighted.IsFolder ? "PASTA" : "ASSET", "ue-section"));
+                    side.Add(Text(highlighted.IsFolder ? "FOLDER" : "ASSET", "ue-section"));
                     side.Add(Text(highlighted.Name, "ue-card-title"));
-                    side.Add(KV("Caminho", highlighted.Path));
+                    side.Add(KV("Path", highlighted.Path));
                     if (!highlighted.IsFolder)
                     {
-                        side.Add(KV("Tipo", highlighted.Asset.ueClass));
+                        side.Add(KV("Type", highlighted.Asset.ueClass));
                         if (!string.IsNullOrEmpty(highlighted.Asset.skeleton)) side.Add(KV("Skeleton", Path.GetFileName(highlighted.Asset.skeleton)));
                         foreach (var t in highlighted.Asset.tags.Where(t => t.key != "Skeleton")) side.Add(KV(t.key, t.value));
                     }
@@ -327,9 +327,9 @@ namespace UE2Unity.Editor.UI
                     _registry = JsonUtility.FromJson<Registry>(File.ReadAllText(RegistryPath));
                     _registryFor = info.Path;
                     _tree.SetRegistry(_registry);
-                    AddLog(LogLevel.Info, $"Scan concluído em {(DateTime.Now - started).TotalSeconds:0}s: {_registry.assets.Count} assets", true);
+                    AddLog(LogLevel.Info, $"Scan finished in {(DateTime.Now - started).TotalSeconds:0}s: {_registry.assets.Count} assets", true);
                 }
-                else AddLog(LogLevel.Error, $"Scan falhou (código {code}).");
+                else AddLog(LogLevel.Error, $"Scan failed (exit code {code}).");
             }
             catch (Exception e) { AddLog(LogLevel.Error, e.Message); }
             finally
@@ -362,31 +362,50 @@ namespace UE2Unity.Editor.UI
 
         void RenderOptions()
         {
-            _body.Add(Text("Opções de conversão", "ue-title"));
-            _body.Add(Text("Valem para todos os assets selecionados. Ajustes por asset virão depois.", "ue-subtitle"));
+            _body.Add(Text("Conversion options", "ue-title"));
+            _body.Add(Text("Applied to every selected asset.", "ue-subtitle"));
             var form = new ScrollView(); form.AddToClassList("ue-form");
 
-            var dest = new TextField { value = S.outputRoot };
+            var dest = new TextField { value = S.outputRoot }; dest.AddToClassList("ue-input");
             dest.RegisterValueChangedCallback(e => { S.outputRoot = e.newValue; S.Save(); UpdateFooter(); });
-            form.Add(Option("Pasta de destino", "Dentro de Assets/. As pastas espelham o /Game da Unreal.", dest));
+            form.Add(Option("Destination folder", "Inside Assets/. Folders mirror Unreal's /Game.", dest));
 
-            var rig = new EnumField(S.defaultRig);
-            rig.RegisterValueChangedCallback(e => { S.defaultRig = (RigMode)e.newValue; S.Save(); });
-            form.Add(Option("Tipo de rig", "Humanoid permite retarget entre personagens (mapa de ossos do Mannequin UE5). Generic mantém o esqueleto original.", rig));
+            var rig = Segmented(new[] { "Humanoid", "Generic" }, (int)S.defaultRig, i => { S.defaultRig = (RigMode)i; S.Save(); });
+            form.Add(Option("Rig type", "Humanoid allows retargeting between characters. Generic keeps the original skeleton.", rig));
 
-            var rm = new EnumField(S.rootMotion);
-            rm.RegisterValueChangedCallback(e => { S.rootMotion = (RootMotionMode)e.newValue; S.Save(); });
-            form.Add(Option("Root motion", "Automático: usa root motion quando o osso root se move na Unreal. Sempre no lugar: o personagem anima parado (bom para controllers por código).", rm));
-            form.Add(Option("Notifies → Animation Events", "Cada Anim Notify vira um evento OnUENotify(string) no clip.",
+            var rm = Segmented(new[] { "Auto", "In Place", "Root Motion" }, (int)S.rootMotion, i => { S.rootMotion = (RootMotionMode)i; S.Save(); });
+            form.Add(Option("Root motion", "Auto: root motion when the root bone moves in Unreal. In Place: the character animates without moving (for code-driven controllers).", rm));
+            form.Add(Option("Notifies → Animation Events", "Each Anim Notify becomes an OnUENotify(string) event on the clip.",
                 BoolToggle(S.importNotifiesAsEvents, v => S.importNotifiesAsEvents = v)));
-            form.Add(Option("Incluir dependências", "Skeleton e mesh das animações entram mesmo sem estarem marcados.",
+            form.Add(Option("Include dependencies", "Skeleton meshes and animations used by selected assets are converted too.",
                 BoolToggle(S.includeDependencies, v => S.includeDependencies = v)));
             _body.Add(form);
         }
 
+        /// <summary>Pill-style segmented control (replaces the stock EnumField dropdown).</summary>
+        static VisualElement Segmented(string[] labels, int selected, Action<int> onChange)
+        {
+            var bar = Div("ue-seg");
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int idx = i;
+                var b = new Button { text = labels[i] };
+                b.AddToClassList("ue-seg-btn");
+                b.EnableInClassList("ue-seg-btn--on", i == selected);
+                b.clicked += () =>
+                {
+                    foreach (var c in bar.Children()) c.RemoveFromClassList("ue-seg-btn--on");
+                    b.AddToClassList("ue-seg-btn--on");
+                    onChange(idx);
+                };
+                bar.Add(b);
+            }
+            return bar;
+        }
+
         static Toggle BoolToggle(bool value, Action<bool> set)
         {
-            var t = new Toggle { value = value };
+            var t = new Toggle { value = value }; t.AddToClassList("ue-check");
             t.RegisterValueChangedCallback(e => { set(e.newValue); S.Save(); });
             return t;
         }
@@ -406,7 +425,7 @@ namespace UE2Unity.Editor.UI
         void RenderConvert()
         {
             if (_lastReport != null && !_converting) { RenderReport(); return; }
-            _body.Add(Text(_converting ? "Convertendo…" : "Pronto para converter", "ue-title"));
+            _body.Add(Text(_converting ? "Converting…" : "Ready to convert", "ue-title"));
             _body.Add(Text($"{_registry?.project} → {S.outputRoot}", "ue-subtitle"));
             var pane = Div("ue-pane", "ue-pane--side", "ue-pane--wide");
             foreach (var g in _tree.CheckedAssets.GroupBy(a => a.type).OrderByDescending(g => g.Count()))
@@ -419,7 +438,7 @@ namespace UE2Unity.Editor.UI
             pane.Add(Div("ue-hr"));
             pane.Add(KV("Rig", S.defaultRig.ToString()));
             pane.Add(KV("Root motion", ObjectNames.NicifyVariableName(S.rootMotion.ToString())));
-            pane.Add(KV("Notifies", S.importNotifiesAsEvents ? "Animation Events" : "Ignorados"));
+            pane.Add(KV("Notifies", S.importNotifiesAsEvents ? "Animation Events" : "Ignored"));
             _body.Add(pane);
             _body.Add(LogBox(false, grow: true));
         }
@@ -427,15 +446,15 @@ namespace UE2Unity.Editor.UI
         void RenderReport()
         {
             var r = _lastReport;
-            _body.Add(Text(r.Failed == 0 ? "Conversão concluída" : "Conversão concluída com erros", "ue-title"));
+            _body.Add(Text(r.Failed == 0 ? "Conversion finished" : "Conversion finished with errors", "ue-title"));
             _body.Add(Text(r.OutputFolder, "ue-subtitle"));
 
             var pane = Div("ue-pane", "ue-pane--side", "ue-pane--wide");
-            pane.Add(Stat("Criados", r.Created)); pane.Add(Stat("Atualizados", r.Updated));
-            pane.Add(Stat("Sem mudanças", r.Unchanged)); pane.Add(Stat("Protegidos (editados na Unity)", r.Protected));
-            pane.Add(Stat("Erros", r.Failed));
+            pane.Add(Stat("Created", r.Created)); pane.Add(Stat("Updated", r.Updated));
+            pane.Add(Stat("Unchanged", r.Unchanged)); pane.Add(Stat("Protected (edited in Unity)", r.Protected));
+            pane.Add(Stat("Errors", r.Failed));
             pane.Add(Div("ue-hr"));
-            var show = Btn("Mostrar no Project", () =>
+            var show = Btn("Show in Project", () =>
             {
                 var folder = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(r.OutputFolder);
                 if (folder) { EditorGUIUtility.PingObject(folder); Selection.activeObject = folder; }
@@ -468,7 +487,7 @@ namespace UE2Unity.Editor.UI
             File.WriteAllText(selPath, JsonUtility.ToJson(new SelectionFile { assets = assets, includeDependencies = S.includeDependencies }, true));
 
             _converting = true; _lastReport = null; _log.Clear();
-            _convertStatus = "Exportando da Unreal…";
+            _convertStatus = "Exporting from Unreal…";
             Go(3);
             var started = DateTime.Now;
             try
@@ -476,7 +495,7 @@ namespace UE2Unity.Editor.UI
                 _proc = new UnrealProcess();
                 _proc.Log += (l, m) =>
                 {
-                    if (m.StartsWith("progress ")) { _convertStatus = "Exportando " + m.Substring(9).Split(' ')[0]; UpdateFooter(); }
+                    if (m.StartsWith("progress ")) { _convertStatus = "Exporting " + m.Substring(9).Split(' ')[0]; UpdateFooter(); }
                     AddLog(l, m);
                 };
                 var script = Path.GetFullPath(PackageRoot + "/Tools~/ue/export.py");
@@ -485,18 +504,18 @@ namespace UE2Unity.Editor.UI
                     Path.Combine(stage, "export.log"));
 
                 var manifestPath = Path.Combine(stage, "manifest.json");
-                if (!File.Exists(manifestPath)) { AddLog(LogLevel.Error, $"A Unreal terminou (código {code}) sem gerar manifest.json."); return; }
+                if (!File.Exists(manifestPath)) { AddLog(LogLevel.Error, $"Unreal exited (code {code}) without writing manifest.json."); return; }
                 var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(manifestPath));
-                AddLog(LogLevel.Info, $"Export concluído em {(DateTime.Now - started).TotalSeconds:0}s. Importando na Unity…");
+                AddLog(LogLevel.Info, $"Export finished in {(DateTime.Now - started).TotalSeconds:0}s. Importing into Unity…");
 
-                _convertStatus = "Importando na Unity…"; UpdateFooter();
+                _convertStatus = "Importing into Unity…"; UpdateFooter();
                 try
                 {
                     _lastReport = Import.AnimationImporter.Import(stage, manifest, S,
-                        (p, label) => EditorUtility.DisplayProgressBar("UE2Unity", $"Importando {label}…", p));
+                        (p, label) => EditorUtility.DisplayProgressBar("UE2Unity", $"Importing {label}…", p));
                 }
                 finally { EditorUtility.ClearProgressBar(); }
-                AddLog(LogLevel.Info, $"Concluído em {(DateTime.Now - started).TotalSeconds:0}s.", true);
+                AddLog(LogLevel.Info, $"Done in {(DateTime.Now - started).TotalSeconds:0}s.", true);
             }
             catch (Exception e) { AddLog(LogLevel.Error, e.ToString()); }
             finally

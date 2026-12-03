@@ -166,8 +166,7 @@ Label { color: var(--text); }
 .ue-option-title { -unity-font-style: bold; }
 .ue-option-desc { color: var(--text-dim); font-size: 11px; white-space: normal; }
 .ue-option .unity-base-field { margin: 0; }
-.ue-option .unity-enum-field { width: 130px; }
-.ue-option TextField { width: 220px; }
+
 
 /* ---------- log ---------- */
 .ue-log-box {
@@ -188,3 +187,29 @@ Label { color: var(--text); }
     background-color: var(--bg-1); border-top-width: 1px; border-top-color: var(--border);
 }
 .ue-footer-info { flex-grow: 1; color: var(--text-dim); }
+
+/* ---------- segmented control (replaces dropdowns) ---------- */
+.ue-seg { flex-direction: row; flex-shrink: 0; padding: 2px; border-radius: 6px; background-color: #121212; border-width: 1px; border-color: var(--border); }
+.ue-seg-btn {
+    margin: 0; height: 24px; padding: 0 12px; border-width: 0; border-radius: 4px;
+    background-color: transparent; color: var(--text-dim); font-size: 11px;
+}
+.ue-seg-btn:hover { color: var(--text); background-color: var(--bg-2); }
+.ue-seg-btn--on, .ue-seg-btn--on:hover { background-color: var(--accent); color: #FFFFFF; -unity-font-style: bold; }
+
+/* ---------- text input ---------- */
+.ue-input { width: 260px; margin: 0; flex-shrink: 0; }
+.ue-input .unity-text-field__input, .ue-input .unity-base-text-field__input {
+    height: 28px; padding: 0 10px; border-radius: 5px; border-width: 1px; border-color: var(--border);
+    background-color: #121212; color: var(--text); -unity-text-align: middle-left;
+}
+.ue-input:focus .unity-text-field__input { border-color: var(--accent); }
+
+/* ---------- checkbox (options) ---------- */
+.ue-check { margin: 0; flex-shrink: 0; }
+.ue-check .unity-toggle__checkmark {
+    width: 18px; height: 18px; border-radius: 5px; border-width: 1px;
+    border-color: #4A4A4A; background-color: #121212; -unity-background-image-tint-color: transparent;
+}
+.ue-check:hover .unity-toggle__checkmark { border-color: #6B6B6B; }
+.ue-check:checked .unity-toggle__checkmark { background-color: var(--accent); border-color: var(--accent); -unity-background-image-tint-color: #FFFFFF; }

@@ -38,11 +38,13 @@ namespace UE2Unity.Editor.UI
 
             var toolbar = new VisualElement(); toolbar.AddToClassList("ue-toolbar");
             var search = new TextField(); search.AddToClassList("ue-search");
-            search.textEdition.placeholder = "Buscar assets…";
+            search.textEdition.placeholder = "Search assets…";
             search.RegisterValueChangedCallback(e => { _search = e.newValue ?? ""; Rebuild(); });
             toolbar.Add(search);
-            toolbar.Add(SmallBtn("Marcar visíveis", () => SetAllVisible(true)));
-            toolbar.Add(SmallBtn("Limpar", () => { Checked.Clear(); _tree.RefreshItems(); CheckedChanged?.Invoke(); }));
+            toolbar.Add(SmallBtn("Expand all", () => _tree.ExpandAll()));
+            toolbar.Add(SmallBtn("Collapse all", () => _tree.CollapseAll()));
+            toolbar.Add(SmallBtn("Select visible", () => SetAllVisible(true)));
+            toolbar.Add(SmallBtn("Clear", () => { Checked.Clear(); _tree.RefreshItems(); CheckedChanged?.Invoke(); }));
             Add(toolbar);
 
             _filters = new VisualElement(); _filters.AddToClassList("ue-filters");

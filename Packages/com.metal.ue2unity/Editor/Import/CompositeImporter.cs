@@ -51,7 +51,7 @@ namespace UE2Unity.Editor.Import
         {
             if (a.axes == null || a.axes.Count == 0 || a.samples == null || a.samples.Count == 0)
             {
-                report.Error($"{a.uePath}: BlendSpace sem eixos ou amostras.");
+                report.Error($"{a.uePath}: BlendSpace has no axes or samples.");
                 return false;
             }
 
@@ -99,9 +99,9 @@ namespace UE2Unity.Editor.Import
             ctrl.parameters = ps;
 
             EditorUtility.SetDirty(ctrl);
-            report.Info($"{a.name}: BlendTree {(py != null ? "2D" : "1D")} ({px}{(py != null ? ", " + py : "")}) com {children.Count} amostras" +
-                        (missing > 0 ? $", {missing} sem clip" : "") +
-                        ". Valores no mesmo espaço da Unreal (ex.: Speed em cm/s).");
+            report.Info($"{a.name}: BlendTree {(py != null ? "2D" : "1D")} ({px}{(py != null ? ", " + py : "")}) with {children.Count} samples" +
+                        (missing > 0 ? $", {missing} without clip" : "") +
+                        ". Parameter values use Unreal units (e.g. Speed in cm/s).");
             return true;
         }
 
@@ -111,11 +111,11 @@ namespace UE2Unity.Editor.Import
             var baseClip = ClipFor(seg?.anim, unityPathOf);
             if (baseClip == null)
             {
-                report.Error($"{a.uePath}: clip base do Montage não encontrado.");
+                report.Error($"{a.uePath}: Montage base clip not found.");
                 return false;
             }
             if (a.segments.Count > 1)
-                report.Info($"{a.name}: Montage com {a.segments.Count} segmentos — usando só o primeiro ({Path.GetFileName(seg.anim)}).");
+                report.Info($"{a.name}: Montage has {a.segments.Count} segments — only the first ({Path.GetFileName(seg.anim)}) is used.");
 
             var clip = Object.Instantiate(baseClip);
             clip.name = a.name;
