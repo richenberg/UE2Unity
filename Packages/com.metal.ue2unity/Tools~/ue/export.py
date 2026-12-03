@@ -76,16 +76,17 @@ def skeleton_of(ad):
     return s.rsplit(".", 1)[0]
 
 
-def fbx_options():
+def fbx_options(static=False):
     o = unreal.FbxExportOption()
     o.set_editor_property("ascii", False)
     o.set_editor_property("export_morph_targets", True)
     o.set_editor_property("export_preview_mesh", False)
     o.set_editor_property("map_skeletal_motion_to_root", False)
     o.set_editor_property("force_front_x_axis", False)
-    o.set_editor_property("collision", False)
+    # Static meshes: simple collision as UCX_ nodes and LODs as an FbxLODGroup (Unity builds a LODGroup).
+    o.set_editor_property("collision", static)
     o.set_editor_property("export_local_time", True)
-    o.set_editor_property("level_of_detail", False)
+    o.set_editor_property("level_of_detail", static)
     # Material baking renders the mesh (MeshMergeUtilities) and asserts under -NullRHI.
     try:
         o.set_editor_property("bake_material_inputs", unreal.FbxMaterialBakeMode.DISABLED)
@@ -94,13 +95,13 @@ def fbx_options():
     return o
 
 
-def export_fbx(obj, exporter, filename):
+def export_fbx(obj, exporter, filename, static=False):
     os.makedirs(os.path.dirname(filename), exist_ok=True)
     task = unreal.AssetExportTask()
     task.set_editor_property("object", obj)
     task.set_editor_property("filename", filename)
     task.set_editor_property("exporter", exporter)
-    task.set_editor_property("options", fbx_options())
+    task.set_editor_property("options", fbx_options(static))
     task.set_editor_property("automated", True)
     task.set_editor_property("prompt", False)
     task.set_editor_property("replace_identical", True)
@@ -433,7 +434,7 @@ def main():
 
             elif cls == "StaticMesh":
                 obj = unreal.load_asset(object_path(pkg))
-                export_fbx(obj, unreal.StaticMeshExporterFBX(), fbx)
+                export_fbx(obj, unreal.StaticMeshExporterFBX(), fbx, static=True)
                 entry["file"] = "fbx/" + rel
                 entry["materials"] = mesh_material_slots(obj)
 

@@ -178,6 +178,7 @@ namespace UE2Unity.Editor.Import
             public UE2UnitySettings Settings;
             public string AvatarSource;   // unity path of the reference mesh (animations)
             public List<(MaterialSlot slot, string unityPath)> Materials = new();
+            public int Colliders;
         }
 
         void OnPreprocessTexture()
@@ -261,6 +262,25 @@ namespace UE2Unity.Editor.Import
                 if (!human && UsesRootMotion(a, job.Settings)) mi.motionNodeName = "root";
                 mi.animationCompression = ModelImporterAnimationCompression.Optimal;
             }
+        }
+
+        /// <summary>UE simple collision arrives as UCX_<mesh>_NN nodes: turn them into convex MeshColliders.</summary>
+        void OnPostprocessModel(GameObject root)
+        {
+            if (!Pending.TryGetValue(assetPath, out var job) || job.Asset.type != "StaticMesh") return;
+            int n = 0;
+            foreach (var t in root.GetComponentsInChildren<Transform>(true).Where(t => t.name.StartsWith("UCX_")).ToList())
+            {
+                var mf = t.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null) continue;
+                var col = t.gameObject.AddComponent<MeshCollider>();
+                col.sharedMesh = mf.sharedMesh;
+                col.convex = true;
+                UnityEngine.Object.DestroyImmediate(t.GetComponent<MeshRenderer>());
+                UnityEngine.Object.DestroyImmediate(mf);
+                n++;
+            }
+            job.Colliders = n;
         }
 
         void OnPreprocessAnimation()

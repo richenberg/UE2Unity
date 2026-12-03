@@ -43,4 +43,7 @@ Comparativo lado a lado entre Unreal e Unity, com iluminação equivalente (dire
 ### Limitações
 - Materiais procedurais, como o grid do LevelPrototyping, viram uma aproximação: textura mais a cor principal.
 - Custom nodes, material functions e world-aligned não são traduzidos.
-- Colisões e LODs ainda não são importados.
+- LODs: o export manda todos (FbxLODGroup), e a Unity monta o LODGroup. Ainda não foi testado, porque os meshes de teste têm 1 LOD só.
+### Colisão (2026-12-03)
+- **Como funciona:** os static meshes exportam a colisão simples como nós `UCX_<mesh>`. No import, cada `UCX_` vira um `MeshCollider` convexo e perde o renderer.
+- **Testado com:** SM_Door, SM_Cube, SM_Ramp e SM_Cylinder. Cada um ficou com 1 collider do tamanho do mesh.
