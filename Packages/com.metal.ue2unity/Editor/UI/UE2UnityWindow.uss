@@ -1,78 +1,109 @@
-/* UE2Unity - dark theme (Rive-like). Tokens documented in docs/07-ui.md */
+/* UE2Unity wizard - dark theme. Tokens documented in docs/07-ui.md */
 .ue-root {
-    --bg-0: #141414; --bg-1: #1C1C1C; --bg-2: #262626; --border: #2E2E2E;
+    --bg-0: #141414; --bg-1: #1C1C1C; --bg-2: #262626; --bg-3: #303030; --border: #2E2E2E;
     --text: #E6E6E6; --text-dim: #8A8A8A; --accent: #3B82F6; --ok: #34D399; --error: #F87171; --warn: #FBBF24;
-    flex-grow: 1;
-    background-color: var(--bg-0);
-    color: var(--text);
-    font-size: 12px;
+    flex-grow: 1; background-color: var(--bg-0); color: var(--text); font-size: 12px;
 }
+Label { color: var(--text); }
 
-/* ---------- topbar ---------- */
-.ue-topbar {
-    flex-direction: row; align-items: center; height: 40px; padding: 0 8px;
+/* ---------- header / stepper ---------- */
+.ue-header {
+    flex-shrink: 0; flex-direction: row; align-items: center; height: 56px; padding: 0 20px;
     background-color: var(--bg-1); border-bottom-width: 1px; border-bottom-color: var(--border);
 }
-.ue-logo { -unity-font-style: bold; font-size: 14px; margin-right: 12px; color: var(--text); }
-.ue-spacer { flex-grow: 1; }
-.ue-field { flex-direction: row; align-items: center; margin-right: 8px; }
-.ue-field-label { color: var(--text-dim); margin-right: 4px; }
-.ue-path {
-    min-width: 260px; max-width: 420px; height: 24px; padding: 0 8px; -unity-text-align: middle-left;
-    background-color: var(--bg-2); border-radius: 4px; color: var(--text);
-    overflow: hidden; text-overflow: ellipsis;
+.ue-logo { font-size: 15px; -unity-font-style: bold; margin-right: 28px; }
+.ue-steps { flex-direction: row; align-items: center; flex-grow: 1; }
+.ue-step { flex-direction: row; align-items: center; margin-right: 6px; }
+.ue-step-num {
+    width: 22px; height: 22px; border-radius: 11px; -unity-text-align: middle-center; font-size: 11px;
+    background-color: var(--bg-2); color: var(--text-dim); -unity-font-style: bold;
 }
+.ue-step-label { margin: 0 6px 0 8px; color: var(--text-dim); }
+.ue-step-line { width: 28px; height: 1px; background-color: var(--border); margin-right: 6px; }
+.ue-step--active .ue-step-num { background-color: var(--accent); color: #FFFFFF; }
+.ue-step--active .ue-step-label { color: var(--text); -unity-font-style: bold; }
+.ue-step--done .ue-step-num { background-color: #1F3D30; color: var(--ok); }
+.ue-step--done .ue-step-label { color: var(--text); }
+
+/* ---------- body ---------- */
+.ue-body { flex-grow: 1; padding: 20px 24px; }
+.ue-title { font-size: 18px; -unity-font-style: bold; margin-bottom: 4px; }
+.ue-subtitle { color: var(--text-dim); margin-bottom: 16px; white-space: normal; }
+.ue-section { color: var(--text-dim); font-size: 10px; -unity-font-style: bold; margin: 14px 0 6px 0; }
+
+/* project cards */
+.ue-cards { flex-grow: 1; }
+.ue-card {
+    flex-direction: row; align-items: center; padding: 12px 14px; margin-bottom: 8px; border-radius: 6px;
+    background-color: var(--bg-1); border-width: 1px; border-color: var(--border);
+}
+.ue-card:hover { background-color: var(--bg-2); }
+.ue-card--selected { border-color: var(--accent); background-color: #17233A; }
+.ue-card-icon {
+    width: 36px; height: 36px; border-radius: 6px; margin-right: 12px; background-color: var(--bg-3);
+    -unity-text-align: middle-center; font-size: 13px; -unity-font-style: bold; color: var(--text-dim);
+}
+.ue-card-main { flex-grow: 1; flex-shrink: 1; }
+.ue-card-title { font-size: 13px; -unity-font-style: bold; }
+.ue-card-sub { color: var(--text-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+
 .ue-chip {
     height: 20px; padding: 0 8px; margin-left: 6px; border-radius: 10px; -unity-text-align: middle-center;
     background-color: var(--bg-2); color: var(--text-dim); font-size: 11px;
 }
-.ue-chip--ok { color: var(--ok); }
-.ue-chip--error { color: var(--error); }
+.ue-chip--ok { color: var(--ok); background-color: #16302A; }
+.ue-chip--error { color: var(--error); background-color: #3A1E1E; }
 
+/* buttons */
 .ue-btn {
-    height: 26px; padding: 0 12px; margin: 0 0 0 6px; border-radius: 4px; border-width: 1px;
+    height: 30px; padding: 0 16px; margin: 0 0 0 8px; border-radius: 5px; border-width: 1px;
     border-color: var(--border); background-color: var(--bg-2); color: var(--text);
 }
-.ue-btn:hover { background-color: #303030; }
-.ue-btn:disabled { color: #555555; }
+.ue-btn:hover { background-color: var(--bg-3); }
+.ue-btn:disabled { color: #555555; background-color: var(--bg-1); }
 .ue-btn--primary { background-color: var(--accent); border-color: var(--accent); color: #FFFFFF; -unity-font-style: bold; }
 .ue-btn--primary:hover { background-color: #2F6FD8; }
-.ue-btn--icon { width: 26px; padding: 0; }
+.ue-btn--primary:disabled { background-color: #22324D; border-color: #22324D; color: #7B8DB0; }
+.ue-btn--ghost { background-color: transparent; border-color: transparent; color: var(--text-dim); }
+.ue-btn--small { height: 24px; padding: 0 10px; font-size: 11px; }
 
-/* ---------- panels ---------- */
-.ue-main { flex-grow: 1; flex-direction: row; }
-.ue-panel { background-color: var(--bg-1); border-color: var(--border); }
-.ue-panel-header {
-    height: 30px; padding: 0 10px; flex-direction: row; align-items: center;
-    -unity-font-style: bold; color: var(--text); border-bottom-width: 1px; border-bottom-color: var(--border);
+/* ---------- step 2: assets ---------- */
+.ue-split { flex-grow: 1; flex-direction: row; }
+.ue-pane {
+    background-color: var(--bg-1); border-width: 1px; border-color: var(--border); border-radius: 6px;
 }
-.ue-left { width: 300px; border-right-width: 1px; }
-.ue-center { flex-grow: 1; background-color: var(--bg-0); }
-.ue-right { width: 280px; border-left-width: 1px; }
-
-.ue-search {
-    margin: 6px 8px; height: 24px;
-}
-.ue-search > .unity-base-text-field__input, .ue-search .unity-text-field__input {
+.ue-pane--tree { flex-grow: 1; margin-right: 12px; }
+.ue-pane--side { width: 280px; flex-shrink: 0; padding: 14px; }
+.ue-toolbar { flex-direction: row; align-items: center; padding: 8px; border-bottom-width: 1px; border-bottom-color: var(--border); flex-shrink: 0; }
+.ue-search { flex-grow: 1; margin: 0; height: 26px; }
+.ue-search .unity-text-field__input, .ue-search .unity-base-text-field__input {
     background-color: var(--bg-2); border-width: 0; border-radius: 4px; color: var(--text); padding-left: 8px;
 }
-.ue-filters { flex-direction: row; flex-wrap: wrap; padding: 0 8px 6px 8px; }
+.ue-filters { flex-direction: row; flex-wrap: wrap; padding: 8px 8px 4px 8px; flex-shrink: 0; }
 .ue-filter {
-    height: 20px; padding: 0 8px; margin: 0 4px 4px 0; border-radius: 10px; border-width: 1px;
+    height: 22px; padding: 0 10px; margin: 0 6px 4px 0; border-radius: 11px; border-width: 1px;
     border-color: var(--border); background-color: transparent; color: var(--text-dim); font-size: 11px;
 }
-.ue-filter--on { background-color: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+.ue-filter:hover { background-color: var(--bg-2); }
+.ue-filter--on { background-color: #1E3A66; border-color: var(--accent); color: #FFFFFF; }
 
-/* ---------- tree ---------- */
 .ue-tree { flex-grow: 1; }
-.ue-row { flex-direction: row; align-items: center; height: 22px; }
-.ue-row Toggle { margin: 0 4px 0 0; }
-.ue-row-icon { width: 14px; height: 14px; margin-right: 6px; border-radius: 3px; }
-.ue-row-name { flex-grow: 1; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
-.ue-row--folder .ue-row-name { color: var(--text-dim); -unity-font-style: bold; }
-.ue-row-type { color: var(--text-dim); font-size: 10px; margin-right: 6px; }
+.ue-row { flex-direction: row; align-items: center; height: 24px; padding-right: 8px; }
+.ue-row Toggle { margin: 0 6px 0 0; }
+.ue-row-dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 8px; flex-shrink: 0; }
+.ue-row-name { flex-grow: 1; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
+.ue-row--folder .ue-row-name { -unity-font-style: bold; }
+.ue-row-type { color: var(--text-dim); font-size: 10px; margin-left: 6px; flex-shrink: 0; }
 .ue-tree .unity-collection-view__item--selected { background-color: #1E3A66; }
-.ue-tree .unity-collection-view__item:hover { background-color: var(--bg-2); }
+
+.ue-stat { flex-direction: row; justify-content: space-between; padding: 3px 0; }
+.ue-stat-key { color: var(--text-dim); flex-direction: row; align-items: center; }
+.ue-stat-val { -unity-font-style: bold; }
+.ue-big { font-size: 28px; -unity-font-style: bold; }
+.ue-hr { height: 1px; background-color: var(--border); margin: 12px 0; }
+.ue-kv { flex-direction: row; padding: 2px 0; }
+.ue-kv-k { width: 90px; color: var(--text-dim); flex-shrink: 0; }
+.ue-kv-v { flex-shrink: 1; white-space: normal; }
 
 /* type colors */
 .t-AnimSequence, .t-AnimMontage { background-color: #34D399; }
@@ -83,41 +114,43 @@
 .t-Texture2D { background-color: #A78BFA; }
 .t-World { background-color: #F87171; }
 .t-Other { background-color: #555555; }
-.t-Folder { background-color: transparent; border-width: 1px; border-color: #666666; }
+.t-Folder { background-color: transparent; }
 
-/* ---------- stage ---------- */
-.ue-stage { flex-grow: 1; align-items: center; justify-content: center; }
-.ue-empty { color: var(--text-dim); -unity-text-align: middle-center; white-space: normal; max-width: 360px; }
-.ue-card {
-    width: 420px; padding: 20px; border-radius: 8px; background-color: var(--bg-1);
-    border-width: 1px; border-color: var(--border);
+/* busy */
+.ue-busy { flex-grow: 1; align-items: center; justify-content: center; }
+.ue-spinner {
+    width: 28px; height: 28px; border-radius: 14px; border-width: 3px;
+    border-color: var(--bg-3); border-top-color: var(--accent); margin-bottom: 14px;
 }
-.ue-card-badge { height: 6px; width: 48px; border-radius: 3px; margin-bottom: 12px; }
-.ue-card-title { font-size: 18px; -unity-font-style: bold; color: var(--text); margin-bottom: 2px; }
-.ue-card-sub { color: var(--text-dim); margin-bottom: 14px; white-space: normal; }
+.ue-busy-text { color: var(--text-dim); }
 
-/* ---------- inspector ---------- */
-.ue-prop { flex-direction: row; padding: 4px 10px; min-height: 22px; }
-.ue-prop-key { width: 110px; color: var(--text-dim); }
-.ue-prop-val { flex-grow: 1; flex-shrink: 1; color: var(--text); white-space: normal; }
-.ue-section { padding: 8px 10px 4px 10px; color: var(--text-dim); font-size: 10px; -unity-font-style: bold; }
-
-/* ---------- bottom ---------- */
-.ue-bottom { height: 170px; border-top-width: 1px; }
-.ue-tabs { flex-direction: row; height: 28px; border-bottom-width: 1px; border-bottom-color: var(--border); padding-left: 6px; }
-.ue-tab {
-    padding: 0 10px; -unity-text-align: middle-center; color: var(--text-dim);
-    border-bottom-width: 2px; border-bottom-color: transparent;
+/* ---------- step 3: options ---------- */
+.ue-form { max-width: 560px; }
+.ue-option {
+    flex-direction: row; align-items: center; padding: 12px 14px; margin-bottom: 8px;
+    background-color: var(--bg-1); border-radius: 6px; border-width: 1px; border-color: var(--border);
 }
-.ue-tab--on { color: var(--text); border-bottom-color: var(--accent); }
-.ue-console { flex-grow: 1; padding: 4px 10px; }
+.ue-option-text { flex-grow: 1; flex-shrink: 1; margin-right: 12px; }
+.ue-option-title { -unity-font-style: bold; }
+.ue-option-desc { color: var(--text-dim); font-size: 11px; white-space: normal; }
+.ue-option .unity-base-field { margin: 0; }
+.ue-option .unity-enum-field { width: 130px; }
+.ue-option TextField { width: 220px; }
+
+/* ---------- log ---------- */
+.ue-log-box {
+    flex-shrink: 0; height: 120px; margin-top: 12px; padding: 6px 10px; border-radius: 6px;
+    background-color: #0F0F0F; border-width: 1px; border-color: var(--border);
+}
+.ue-log-box--collapsed { display: none; }
 .ue-log { font-size: 11px; white-space: normal; color: var(--text-dim); }
 .ue-log--warning { color: var(--warn); }
 .ue-log--error { color: var(--error); }
 .ue-log--ok { color: var(--ok); }
 
-.ue-status {
-    height: 22px; flex-direction: row; align-items: center; padding: 0 10px;
+/* ---------- footer ---------- */
+.ue-footer {
+    flex-shrink: 0; flex-direction: row; align-items: center; height: 56px; padding: 0 20px;
     background-color: var(--bg-1); border-top-width: 1px; border-top-color: var(--border);
-    color: var(--text-dim); font-size: 11px;
 }
+.ue-footer-info { flex-grow: 1; color: var(--text-dim); }

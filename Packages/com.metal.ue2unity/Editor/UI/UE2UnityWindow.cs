@@ -6,444 +6,452 @@ using UE2Unity.Editor.Model;
 using UE2Unity.Editor.Settings;
 using UE2Unity.Editor.Unreal;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace UE2Unity.Editor.UI
 {
+    /// <summary>Four-step wizard: Project → Assets → Options → Convert.</summary>
     public sealed class UE2UnityWindow : EditorWindow
     {
         const string PackageRoot = "Packages/com.metal.ue2unity";
         const string StyleSheetPath = PackageRoot + "/Editor/UI/UE2UnityWindow.uss";
+        static readonly string[] StepNames = { "Projeto", "Assets", "Opções", "Converter" };
 
-        static readonly string[] FilterTypes = { "Anim", "BlendSpace", "Montage", "SkeletalMesh", "StaticMesh", "Material", "Texture", "Level" };
-
-        // state
+        int _step;
         Registry _registry;
-        readonly HashSet<string> _checked = new();
-        readonly HashSet<string> _activeFilters = new() { "Anim", "BlendSpace", "Montage", "SkeletalMesh" };
-        string _search = "";
+        string _registryFor;          // uproject the registry belongs to
         UnrealProcess _proc;
+        bool _scanning;
 
-        // ui
-        Label _uprojectLabel, _engineChip, _status;
-        Button _scanBtn, _convertBtn;
-        TreeView _tree;
-        VisualElement _stage, _inspector, _filters;
-        ScrollView _console;
+        VisualElement _steps, _body;
+        Label _footerInfo;
+        Button _back, _next;
+        AssetTreeView _tree;          // kept across steps so selection survives
+        AssetTreeView.Node _highlighted;
+        Action<AssetTreeView.Node> _sideRefresh;
+        VisualElement _logBox;
+        readonly List<(LogLevel lvl, string msg, bool ok)> _log = new();
 
-        [MenuItem("Tools/UE2Unity", priority = 100)]
-        public static void Open()
-        {
-            var w = GetWindow<UE2UnityWindow>();
-            w.titleContent = new GUIContent("UE2Unity");
-            w.minSize = new Vector2(900, 500);
-        }
-
+        static UE2UnitySettings S => UE2UnitySettings.instance;
         static string StagingDir => Path.GetFullPath(Path.Combine("Library", "UE2Unity", "staging"));
         static string RegistryPath => Path.Combine(StagingDir, "registry.json");
 
-        // ------------------------------------------------------------------ build
+        [MenuItem("Tools/UE2Unity/Converter…", priority = 100)]
+        public static void Open()
+        {
+            var w = GetWindow<UE2UnityWindow>(true, "UE2Unity", true);
+            w.minSize = new Vector2(820, 560);
+        }
+
+        // ------------------------------------------------------------------ shell
 
         public void CreateGUI()
         {
-            var root = new VisualElement();
-            root.AddToClassList("ue-root");
+            var root = new VisualElement(); root.AddToClassList("ue-root");
             var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(StyleSheetPath);
             if (sheet) root.styleSheets.Add(sheet);
             rootVisualElement.Add(root);
 
-            root.Add(BuildTopbar());
+            var header = Div("ue-header");
+            header.Add(Text("UE2Unity", "ue-logo"));
+            _steps = Div("ue-steps");
+            header.Add(_steps);
+            root.Add(header);
 
-            var main = new VisualElement(); main.AddToClassList("ue-main");
-            main.Add(BuildHierarchy());
-            main.Add(BuildStage());
-            main.Add(BuildInspector());
-            root.Add(main);
+            _body = Div("ue-body");
+            root.Add(_body);
 
-            root.Add(BuildBottom());
-            _status = new Label("Pronto");
-            var statusBar = new VisualElement(); statusBar.AddToClassList("ue-status"); statusBar.Add(_status);
-            root.Add(statusBar);
+            var footer = Div("ue-footer");
+            _footerInfo = Text("", "ue-footer-info");
+            footer.Add(_footerInfo);
+            _back = Btn("Voltar", () => Go(_step - 1));
+            _next = Btn("Avançar", OnNext, "ue-btn--primary");
+            footer.Add(_back); footer.Add(_next);
+            root.Add(footer);
 
-            RefreshProjectInfo();
-            LoadCachedRegistry();
+            _tree = new AssetTreeView();
+            _tree.CheckedChanged += () => { UpdateFooter(); if (_step == 1) _sideRefresh?.Invoke(_highlighted); };
+            _tree.Highlighted += n => { _highlighted = n; if (_step == 1) _sideRefresh?.Invoke(n); };
+
+            TryLoadCachedRegistry();
+            Go(0);
         }
 
-        VisualElement BuildTopbar()
+        void Go(int step)
         {
-            var bar = Div("ue-topbar");
-            bar.Add(Text("UE2Unity", "ue-logo"));
-
-            var field = Div("ue-field");
-            field.Add(Text("Unreal", "ue-field-label"));
-            _uprojectLabel = Text("", "ue-path");
-            field.Add(_uprojectLabel);
-            var browse = Btn("…", PickUProject, "ue-btn--icon"); browse.tooltip = "Escolher .uproject";
-            field.Add(browse);
-            _engineChip = Text("", "ue-chip");
-            field.Add(_engineChip);
-            bar.Add(field);
-
-            var dest = Div("ue-field");
-            dest.Add(Text("→ Unity", "ue-field-label"));
-            dest.Add(Text(UE2UnitySettings.instance.outputRoot, "ue-chip"));
-            bar.Add(dest);
-
-            bar.Add(Div("ue-spacer"));
-            _scanBtn = Btn("Scan", Scan);
-            bar.Add(_scanBtn);
-            _convertBtn = Btn("Convert ▶", Convert, "ue-btn--primary");
-            _convertBtn.SetEnabled(false);
-            bar.Add(_convertBtn);
-            return bar;
-        }
-
-        VisualElement BuildHierarchy()
-        {
-            var p = Div("ue-panel", "ue-left");
-            var header = Div("ue-panel-header"); header.Add(Text("Hierarchy", null));
-            p.Add(header);
-
-            var search = new TextField { value = "" };
-            search.AddToClassList("ue-search");
-            search.RegisterValueChangedCallback(e => { _search = e.newValue ?? ""; RebuildTree(); });
-            p.Add(search);
-
-            _filters = Div("ue-filters");
-            foreach (var f in FilterTypes)
+            _step = Mathf.Clamp(step, 0, StepNames.Length - 1);
+            RenderStepper();
+            _body.Clear();
+            switch (_step)
             {
-                var b = Btn(f, null, "ue-filter");
-                b.RemoveFromClassList("ue-btn");
-                b.clicked += () => { if (!_activeFilters.Remove(f)) _activeFilters.Add(f); RefreshFilters(); RebuildTree(); };
-                b.userData = f;
-                _filters.Add(b);
+                case 0: RenderProject(); break;
+                case 1: RenderAssets(); break;
+                case 2: RenderOptions(); break;
+                case 3: RenderConvert(); break;
             }
-            RefreshFilters();
-            p.Add(_filters);
-
-            _tree = new TreeView { fixedItemHeight = 22, selectionType = SelectionType.Single };
-            _tree.AddToClassList("ue-tree");
-            _tree.makeItem = MakeRow;
-            _tree.bindItem = BindRow;
-            _tree.selectionChanged += sel => ShowDetails(sel.OfType<Node>().FirstOrDefault());
-            p.Add(_tree);
-            return p;
+            UpdateFooter();
         }
 
-        VisualElement BuildStage()
+        void OnNext()
         {
-            var p = Div("ue-center");
-            var header = Div("ue-panel-header"); header.Add(Text("Stage", null));
-            p.Add(header);
-            _stage = Div("ue-stage");
-            p.Add(_stage);
-            return p;
+            if (_step == 3) { Convert(); return; }
+            Go(_step + 1);
         }
 
-        VisualElement BuildInspector()
+        void RenderStepper()
         {
-            var p = Div("ue-panel", "ue-right");
-            var header = Div("ue-panel-header"); header.Add(Text("Inspector", null));
-            p.Add(header);
-            _inspector = new ScrollView();
-            p.Add(_inspector);
-            return p;
-        }
-
-        VisualElement BuildBottom()
-        {
-            var p = Div("ue-panel", "ue-bottom");
-            var tabs = Div("ue-tabs");
-            var t1 = Text("Console", "ue-tab"); t1.AddToClassList("ue-tab--on");
-            tabs.Add(t1); tabs.Add(Text("Queue", "ue-tab")); tabs.Add(Text("Changes", "ue-tab"));
-            p.Add(tabs);
-            _console = new ScrollView(); _console.AddToClassList("ue-console");
-            p.Add(_console);
-            return p;
-        }
-
-        // ------------------------------------------------------------------ tree
-
-        sealed class Node
-        {
-            public string Path, Name;
-            public AssetEntry Asset;           // null => folder
-            public List<Node> Children = new();
-            public bool IsFolder => Asset == null;
-        }
-
-        VisualElement MakeRow()
-        {
-            var row = Div("ue-row");
-            var toggle = new Toggle();
-            toggle.RegisterValueChangedCallback(e =>
+            _steps.Clear();
+            for (int i = 0; i < StepNames.Length; i++)
             {
-                if (row.userData is Node n) { SetChecked(n, e.newValue); _tree.RefreshItems(); UpdateCounts(); }
-            });
-            row.Add(toggle);
-            row.Add(Div("ue-row-icon"));
-            row.Add(Text("", "ue-row-name"));
-            row.Add(Text("", "ue-row-type"));
-            return row;
-        }
-
-        void BindRow(VisualElement row, int index)
-        {
-            var n = _tree.GetItemDataForIndex<Node>(index);
-            row.userData = n;
-            row.EnableInClassList("ue-row--folder", n.IsFolder);
-            row.Q<Toggle>().SetValueWithoutNotify(IsChecked(n));
-            var icon = row.Q(className: "ue-row-icon");
-            icon.ClearClassList(); icon.AddToClassList("ue-row-icon");
-            icon.AddToClassList("t-" + (n.IsFolder ? "Folder" : n.Asset.type));
-            row.Q<Label>(className: "ue-row-name").text = n.Name;
-            row.Q<Label>(className: "ue-row-type").text = n.IsFolder ? $"{CountAssets(n)}" : ShortType(n.Asset.type);
-        }
-
-        static IEnumerable<AssetEntry> Leaves(Node n) =>
-            n.IsFolder ? n.Children.SelectMany(Leaves) : new[] { n.Asset };
-
-        static int CountAssets(Node n) => Leaves(n).Count();
-
-        bool IsChecked(Node n) => n.IsFolder ? Leaves(n).Any() && Leaves(n).All(a => _checked.Contains(a.path)) : _checked.Contains(n.Asset.path);
-
-        void SetChecked(Node n, bool on)
-        {
-            foreach (var a in Leaves(n))
-                if (on) _checked.Add(a.path); else _checked.Remove(a.path);
-        }
-
-        bool PassesFilter(AssetEntry a)
-        {
-            if (_search.Length > 0 && a.path.IndexOf(_search, StringComparison.OrdinalIgnoreCase) < 0) return false;
-            return _activeFilters.Contains(FilterOf(a.type));
-        }
-
-        static string FilterOf(string type) => type switch
-        {
-            "AnimSequence" => "Anim",
-            "AnimMontage" => "Montage",
-            "BlendSpace" or "BlendSpace1D" or "AimOffsetBlendSpace" or "AimOffsetBlendSpace1D" => "BlendSpace",
-            "SkeletalMesh" or "Skeleton" or "PhysicsAsset" or "AnimBlueprint" => "SkeletalMesh",
-            "StaticMesh" => "StaticMesh",
-            "Material" or "MaterialInstanceConstant" => "Material",
-            "Texture2D" => "Texture",
-            "World" => "Level",
-            _ => "Other",
-        };
-
-        static string ShortType(string t) => t switch
-        {
-            "AnimSequence" => "ANIM", "AnimMontage" => "MONTAGE", "SkeletalMesh" => "SK MESH", "Skeleton" => "SKEL",
-            "StaticMesh" => "MESH", "MaterialInstanceConstant" => "MI", "Material" => "MAT", "Texture2D" => "TEX",
-            "World" => "LEVEL", "BlendSpace" => "BS2D", "BlendSpace1D" => "BS1D", _ => t.ToUpperInvariant(),
-        };
-
-        void RebuildTree()
-        {
-            if (_tree == null) return;
-            var items = new List<TreeViewItemData<Node>>();
-            if (_registry != null)
-            {
-                var root = new Node { Path = "", Name = "" };
-                foreach (var a in _registry.assets.Where(PassesFilter))
-                {
-                    var parts = a.path.Trim('/').Split('/');
-                    var cur = root;
-                    for (int i = 0; i < parts.Length - 1; i++)
-                    {
-                        var p = "/" + string.Join("/", parts.Take(i + 1));
-                        var next = cur.Children.FirstOrDefault(c => c.IsFolder && c.Path == p);
-                        if (next == null) { next = new Node { Path = p, Name = parts[i] }; cur.Children.Add(next); }
-                        cur = next;
-                    }
-                    cur.Children.Add(new Node { Path = a.path, Name = a.name, Asset = a });
-                }
-                int id = 0;
-                items = root.Children.Select(c => ToItem(c, ref id)).ToList();
+                var s = Div("ue-step");
+                if (i == _step) s.AddToClassList("ue-step--active");
+                else if (i < _step) s.AddToClassList("ue-step--done");
+                s.Add(Text(i < _step ? "✓" : (i + 1).ToString(), "ue-step-num"));
+                s.Add(Text(StepNames[i], "ue-step-label"));
+                int target = i;
+                s.RegisterCallback<ClickEvent>(_ => { if (target < _step) Go(target); });
+                _steps.Add(s);
+                if (i < StepNames.Length - 1) _steps.Add(Div("ue-step-line"));
             }
-            _tree.SetRootItems(items);
-            _tree.Rebuild();
-            if (_search.Length > 0 || items.Count < 4) _tree.ExpandAll();
-            else foreach (var i in items) _tree.ExpandItem(i.id);
-            UpdateCounts();
-            if (_registry == null || items.Count == 0) ShowEmpty();
         }
 
-        static TreeViewItemData<Node> ToItem(Node n, ref int id)
+        void UpdateFooter()
         {
-            var myId = id++;
-            n.Children.Sort((a, b) => a.IsFolder != b.IsFolder ? (a.IsFolder ? -1 : 1) : string.CompareOrdinal(a.Name, b.Name));
-            var kids = new List<TreeViewItemData<Node>>();
-            foreach (var c in n.Children) kids.Add(ToItem(c, ref id));
-            return new TreeViewItemData<Node>(myId, n, kids);
+            _back.style.visibility = _step == 0 ? Visibility.Hidden : Visibility.Visible;
+            _back.SetEnabled(!_scanning);
+            switch (_step)
+            {
+                case 0:
+                    var info = ProjectInfo(S.uprojectPath);
+                    _footerInfo.text = info == null ? "Selecione um projeto Unreal" :
+                        info.EngineFound ? $"{info.Name}  ·  UE {info.EngineAssociation}" : $"UE {info.EngineAssociation} não encontrada";
+                    _next.text = "Avançar";
+                    _next.SetEnabled(info != null && info.EngineFound);
+                    break;
+                case 1:
+                    var n = _tree.Checked.Count;
+                    _footerInfo.text = _scanning ? "Escaneando projeto…" :
+                        _registry == null ? "" : $"{n} de {_registry.assets.Count} assets selecionados";
+                    _next.text = "Avançar";
+                    _next.SetEnabled(!_scanning && n > 0);
+                    break;
+                case 2:
+                    _footerInfo.text = $"Destino: {S.outputRoot}/{_registry?.project}";
+                    _next.text = "Avançar";
+                    _next.SetEnabled(true);
+                    break;
+                case 3:
+                    _footerInfo.text = "A conversão chega na Fase 1b";
+                    _next.text = "Converter";
+                    _next.SetEnabled(false);
+                    break;
+            }
         }
 
-        void RefreshFilters()
+        // ------------------------------------------------------------------ step 1: project
+
+        void RenderProject()
         {
-            foreach (var b in _filters.Children())
-                b.EnableInClassList("ue-filter--on", _activeFilters.Contains((string)b.userData));
+            _body.Add(Text("Escolha o projeto Unreal", "ue-title"));
+            _body.Add(Text("Projetos encontrados na pasta \"Unreal Projects\" e os usados recentemente.", "ue-subtitle"));
+
+            var list = new ScrollView(); list.AddToClassList("ue-cards");
+            var projects = ProjectFinder.Find(S.recentProjects.Prepend(S.uprojectPath).Where(p => !string.IsNullOrEmpty(p)), S.engineRootOverride);
+            if (projects.Count == 0)
+                list.Add(Text("Nenhum projeto encontrado automaticamente. Use \"Procurar…\".", "ue-subtitle"));
+            foreach (var p in projects) list.Add(ProjectCard(p));
+            _body.Add(list);
+
+            var row = Div(); row.style.flexDirection = FlexDirection.Row; row.style.flexShrink = 0;
+            var browse = Btn("Procurar .uproject…", Browse); browse.style.marginLeft = 0;
+            row.Add(browse);
+            _body.Add(row);
         }
 
-        void UpdateCounts()
+        VisualElement ProjectCard(UnrealProjectInfo p)
         {
-            var total = _registry?.assets.Count ?? 0;
-            _convertBtn?.SetEnabled(false); // enabled in Phase 1b
-            if (_status != null)
-                _status.text = _registry == null ? "Sem scan — clique em Scan" :
-                    $"{_registry.project}  ·  UE {_registry.engine}  ·  {total} assets  ·  {_checked.Count} selecionados";
-        }
-
-        // ------------------------------------------------------------------ details
-
-        void ShowEmpty()
-        {
-            _stage.Clear();
-            var msg = _registry == null
-                ? "Escolha um projeto Unreal e clique em Scan para listar os assets."
-                : _registry.assets.Count == 0
-                    ? $"O projeto {_registry.project} não tem assets em {_registry.root}.\nAdicione conteúdo (ex.: animações do Fab) e rode Scan de novo."
-                    : "Nenhum asset com os filtros atuais.";
-            _stage.Add(Text(msg, "ue-empty"));
-            _inspector.Clear();
-        }
-
-        void ShowDetails(Node n)
-        {
-            if (n == null) { ShowEmpty(); return; }
-            _stage.Clear(); _inspector.Clear();
-
             var card = Div("ue-card");
-            var badge = Div("ue-card-badge"); badge.AddToClassList("t-" + (n.IsFolder ? "Folder" : n.Asset.type));
-            card.Add(badge);
-            card.Add(Text(n.Name, "ue-card-title"));
-            card.Add(Text(n.Path, "ue-card-sub"));
-            if (n.IsFolder)
+            if (string.Equals(p.Path, S.uprojectPath, StringComparison.OrdinalIgnoreCase)) card.AddToClassList("ue-card--selected");
+            card.Add(Text("UE", "ue-card-icon"));
+            var main = Div("ue-card-main");
+            main.Add(Text(p.Name, "ue-card-title"));
+            main.Add(Text(p.Path, "ue-card-sub"));
+            card.Add(main);
+            var chip = Text(p.EngineFound ? $"UE {p.EngineAssociation}" : $"UE {p.EngineAssociation ?? "?"} não instalada", "ue-chip");
+            chip.AddToClassList(p.EngineFound ? "ue-chip--ok" : "ue-chip--error");
+            chip.tooltip = p.EngineRoot;
+            card.Add(chip);
+            card.RegisterCallback<ClickEvent>(e =>
             {
-                foreach (var g in Leaves(n).GroupBy(a => a.type).OrderByDescending(g => g.Count()))
-                    card.Add(Prop(g.Key, g.Count().ToString()));
-            }
-            else
-            {
-                card.Add(Prop("Classe", n.Asset.ueClass));
-                if (!string.IsNullOrEmpty(n.Asset.skeleton)) card.Add(Prop("Skeleton", n.Asset.skeleton));
-            }
-            _stage.Add(card);
-
-            _inspector.Add(Text("ASSET", "ue-section"));
-            _inspector.Add(Prop("Nome", n.Name));
-            _inspector.Add(Prop("Caminho", n.Path));
-            if (!n.IsFolder)
-            {
-                _inspector.Add(Prop("Tipo", n.Asset.type));
-                foreach (var t in n.Asset.tags) _inspector.Add(Prop(t.key, t.value));
-                _inspector.Add(Text("DESTINO", "ue-section"));
-                _inspector.Add(Prop("Pasta", OutputFor(n.Asset)));
-            }
+                SelectProject(p.Path);
+                if (e.clickCount == 2 && p.EngineFound) Go(1);
+            });
+            return card;
         }
 
-        string OutputFor(AssetEntry a)
+        void Browse()
         {
-            var proj = _registry?.project ?? "Project";
-            var rel = Path.GetDirectoryName(a.path.Replace("/Game/", ""))?.Replace('\\', '/');
-            return $"{UE2UnitySettings.instance.outputRoot}/{proj}/{rel}";
-        }
-
-        // ------------------------------------------------------------------ actions
-
-        void PickUProject()
-        {
-            var s = UE2UnitySettings.instance;
-            var start = string.IsNullOrEmpty(s.uprojectPath) ? "" : Path.GetDirectoryName(s.uprojectPath);
+            var start = string.IsNullOrEmpty(S.uprojectPath) ? "" : Path.GetDirectoryName(S.uprojectPath);
             var path = EditorUtility.OpenFilePanel("Projeto Unreal", start, "uproject");
-            if (string.IsNullOrEmpty(path)) return;
-            s.uprojectPath = path; s.Save();
-            _registry = null; _checked.Clear();
-            RefreshProjectInfo(); RebuildTree();
+            if (!string.IsNullOrEmpty(path)) SelectProject(Path.GetFullPath(path));
         }
 
-        void RefreshProjectInfo()
+        void SelectProject(string path)
         {
-            var s = UE2UnitySettings.instance;
-            _uprojectLabel.text = string.IsNullOrEmpty(s.uprojectPath) ? "(nenhum .uproject)" : Path.GetFileName(s.uprojectPath);
-            _uprojectLabel.tooltip = s.uprojectPath;
-            var assoc = UnrealLocator.ReadEngineAssociation(s.uprojectPath);
-            var engine = UnrealLocator.FindEngineRoot(s.uprojectPath, s.engineRootOverride);
-            _engineChip.RemoveFromClassList("ue-chip--ok"); _engineChip.RemoveFromClassList("ue-chip--error");
-            if (assoc == null) { _engineChip.text = "—"; }
-            else if (engine == null) { _engineChip.text = $"UE {assoc} não encontrada"; _engineChip.AddToClassList("ue-chip--error"); }
-            else { _engineChip.text = $"UE {assoc}"; _engineChip.tooltip = engine; _engineChip.AddToClassList("ue-chip--ok"); }
-            _scanBtn.SetEnabled(engine != null && (_proc == null || !_proc.IsRunning));
-        }
-
-        void LoadCachedRegistry()
-        {
-            if (!File.Exists(RegistryPath)) { RebuildTree(); return; }
-            try
+            if (!string.Equals(path, S.uprojectPath, StringComparison.OrdinalIgnoreCase))
             {
-                var reg = JsonUtility.FromJson<Registry>(File.ReadAllText(RegistryPath));
-                // only reuse the cache if it belongs to the selected project
-                var proj = Path.GetFileNameWithoutExtension(UE2UnitySettings.instance.uprojectPath);
-                _registry = reg != null && reg.project == proj ? reg : null;
+                _registry = null; _registryFor = null;
+                _tree.Checked.Clear();
             }
-            catch (Exception e) { AddLog(LogLevel.Warning, "Cache de scan inválido: " + e.Message); }
-            RebuildTree();
+            S.SetProject(path);
+            Go(0);
         }
+
+        static UnrealProjectInfo ProjectInfo(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            return new UnrealProjectInfo
+            {
+                Path = path, Name = Path.GetFileNameWithoutExtension(path),
+                EngineAssociation = UnrealLocator.ReadEngineAssociation(path),
+                EngineRoot = UnrealLocator.FindEngineRoot(path, S.engineRootOverride),
+            };
+        }
+
+        // ------------------------------------------------------------------ step 2: assets
+
+        void RenderAssets()
+        {
+            var head = Div(); head.style.flexDirection = FlexDirection.Row; head.style.flexShrink = 0;
+            var titles = Div(); titles.style.flexGrow = 1;
+            titles.Add(Text("Selecione os assets", "ue-title"));
+            titles.Add(Text(_registry == null ? "" : $"{_registry.project}  ·  UE {_registry.engine}  ·  {_registry.assets.Count} assets", "ue-subtitle"));
+            head.Add(titles);
+            var rescan = Btn("↻ Escanear de novo", Scan, "ue-btn--small"); rescan.SetEnabled(!_scanning);
+            head.Add(rescan);
+            _body.Add(head);
+
+            if (_scanning || _registryFor != S.uprojectPath)
+            {
+                var busy = Div("ue-busy");
+                var spinner = Div("ue-spinner");
+                spinner.schedule.Execute(() => spinner.style.rotate = new Rotate(new Angle(Time.realtimeSinceStartup * 360f % 360f))).Every(16);
+                busy.Add(spinner);
+                busy.Add(Text("Abrindo a Unreal em segundo plano e lendo o Asset Registry…\nA primeira vez pode levar 1-2 minutos.", "ue-busy-text"));
+                _body.Add(busy);
+                _body.Add(LogBox(true));
+                if (!_scanning) Scan();
+                return;
+            }
+
+            if (_registry.assets.Count == 0)
+            {
+                var empty = Div("ue-busy");
+                empty.Add(Text($"Nenhum asset em {_registry.root}.\nAdicione conteúdo ao projeto e escaneie de novo.", "ue-busy-text"));
+                _body.Add(empty);
+                return;
+            }
+
+            var split = Div("ue-split");
+            split.Add(_tree);
+            var side = Div("ue-pane", "ue-pane--side");
+            split.Add(side);
+            _body.Add(split);
+
+            void RefreshSide(AssetTreeView.Node highlighted = null)
+            {
+                side.Clear();
+                side.Add(Text("SELECIONADOS", "ue-section"));
+                side.Add(Text(_tree.Checked.Count.ToString(), "ue-big"));
+                foreach (var g in _tree.CheckedAssets.GroupBy(a => a.type).OrderByDescending(g => g.Count()))
+                {
+                    var r = Div("ue-stat");
+                    var k = Div("ue-stat-key");
+                    var dot = Div("ue-row-dot", "t-" + g.Key); k.Add(dot);
+                    k.Add(Text(AssetTreeView.ShortType(g.Key), null));
+                    r.Add(k); r.Add(Text(g.Count().ToString(), "ue-stat-val"));
+                    side.Add(r);
+                }
+                var deps = MissingDependencies().ToList();
+                if (deps.Count > 0 && S.includeDependencies)
+                    side.Add(Text($"+ {deps.Count} skeleton(s) incluído(s) automaticamente", "ue-option-desc"));
+
+                if (highlighted != null)
+                {
+                    side.Add(Div("ue-hr"));
+                    side.Add(Text(highlighted.IsFolder ? "PASTA" : "ASSET", "ue-section"));
+                    side.Add(Text(highlighted.Name, "ue-card-title"));
+                    side.Add(KV("Caminho", highlighted.Path));
+                    if (!highlighted.IsFolder)
+                    {
+                        side.Add(KV("Tipo", highlighted.Asset.ueClass));
+                        if (!string.IsNullOrEmpty(highlighted.Asset.skeleton)) side.Add(KV("Skeleton", Path.GetFileName(highlighted.Asset.skeleton)));
+                        foreach (var t in highlighted.Asset.tags.Where(t => t.key != "Skeleton")) side.Add(KV(t.key, t.value));
+                    }
+                }
+            }
+            _sideRefresh = RefreshSide;
+            RefreshSide(_highlighted);
+        }
+
+        /// <summary>Skeletons referenced by checked assets but not themselves checked.</summary>
+        IEnumerable<string> MissingDependencies() =>
+            _tree.CheckedAssets.Select(a => a.skeleton).Where(s => !string.IsNullOrEmpty(s))
+                .Distinct().Where(s => !_tree.Checked.Contains(s));
 
         async void Scan()
         {
-            var s = UE2UnitySettings.instance;
-            var engine = UnrealLocator.FindEngineRoot(s.uprojectPath, s.engineRootOverride);
-            if (engine == null) { AddLog(LogLevel.Error, "Unreal não encontrada. Configure o caminho da engine."); return; }
+            var info = ProjectInfo(S.uprojectPath);
+            if (info == null || !info.EngineFound) { Go(0); return; }
 
+            _scanning = true;
+            _log.Clear();
+            if (_step == 1) Go(1);
             var script = Path.GetFullPath(PackageRoot + "/Tools~/ue/scan.py");
             Directory.CreateDirectory(StagingDir);
             _proc = new UnrealProcess();
-            _proc.Log += AddLog;
-            _scanBtn.SetEnabled(false);
-            _status.text = "Escaneando… (a primeira execução da Unreal pode levar ~1-2 min)";
+            _proc.Log += (l, m) => AddLog(l, m);
             var started = DateTime.Now;
             try
             {
-                var code = await _proc.RunPythonAsync(engine, s.uprojectPath, script,
+                var code = await _proc.RunPythonAsync(info.EngineRoot, info.Path, script,
                     new Dictionary<string, string> { ["UE2UNITY_OUT"] = RegistryPath });
-                var secs = (DateTime.Now - started).TotalSeconds;
                 if (code == 0 && File.Exists(RegistryPath))
                 {
                     _registry = JsonUtility.FromJson<Registry>(File.ReadAllText(RegistryPath));
-                    _checked.RemoveWhere(p => _registry.assets.All(a => a.path != p));
-                    AddLog(LogLevel.Info, $"✔ Scan concluído em {secs:0}s: {_registry.assets.Count} assets", ok: true);
+                    _registryFor = info.Path;
+                    _tree.SetRegistry(_registry);
+                    AddLog(LogLevel.Info, $"Scan concluído em {(DateTime.Now - started).TotalSeconds:0}s: {_registry.assets.Count} assets", true);
                 }
-                else AddLog(LogLevel.Error, $"Scan falhou (exit {code}). Veja o log acima.");
+                else AddLog(LogLevel.Error, $"Scan falhou (código {code}).");
             }
-            catch (Exception e) { AddLog(LogLevel.Error, e.ToString()); }
+            catch (Exception e) { AddLog(LogLevel.Error, e.Message); }
             finally
             {
-                RebuildTree();
-                RefreshProjectInfo();
+                _scanning = false;
+                if (this != null && _body != null && _step == 1)
+                {
+                    if (_registryFor == S.uprojectPath) Go(1);
+                    else UpdateFooter(); // failed: keep the log visible
+                }
             }
+        }
+
+        void TryLoadCachedRegistry()
+        {
+            if (!File.Exists(RegistryPath) || string.IsNullOrEmpty(S.uprojectPath)) return;
+            try
+            {
+                var reg = JsonUtility.FromJson<Registry>(File.ReadAllText(RegistryPath));
+                if (reg != null && reg.project == Path.GetFileNameWithoutExtension(S.uprojectPath))
+                {
+                    _registry = reg; _registryFor = S.uprojectPath;
+                    _tree.SetRegistry(reg);
+                }
+            }
+            catch { /* stale cache: rescan */ }
+        }
+
+        // ------------------------------------------------------------------ step 3: options
+
+        void RenderOptions()
+        {
+            _body.Add(Text("Opções de conversão", "ue-title"));
+            _body.Add(Text("Valem para todos os assets selecionados. Ajustes por asset virão depois.", "ue-subtitle"));
+            var form = new ScrollView(); form.AddToClassList("ue-form");
+
+            var dest = new TextField { value = S.outputRoot };
+            dest.RegisterValueChangedCallback(e => { S.outputRoot = e.newValue; S.Save(); UpdateFooter(); });
+            form.Add(Option("Pasta de destino", "Dentro de Assets/. Cada projeto Unreal ganha uma subpasta.", dest));
+
+            var rig = new EnumField(S.defaultRig);
+            rig.RegisterValueChangedCallback(e => { S.defaultRig = (RigMode)e.newValue; S.Save(); });
+            form.Add(Option("Tipo de rig", "Humanoid permite retarget entre personagens (mapa de ossos do Mannequin UE5). Generic mantém o esqueleto original.", rig));
+
+            form.Add(Option("Root motion automático", "Detecta se o osso root se move. Se sim, usa root motion; se não, faz Bake Into Pose.",
+                BoolToggle(S.autoRootMotion, v => S.autoRootMotion = v)));
+            form.Add(Option("Notifies → Animation Events", "Cada Anim Notify vira um evento OnUENotify(string) no clip.",
+                BoolToggle(S.importNotifiesAsEvents, v => S.importNotifiesAsEvents = v)));
+            form.Add(Option("Incluir dependências", "Skeleton e mesh das animações entram mesmo sem estarem marcados.",
+                BoolToggle(S.includeDependencies, v => S.includeDependencies = v)));
+            _body.Add(form);
+        }
+
+        static Toggle BoolToggle(bool value, Action<bool> set)
+        {
+            var t = new Toggle { value = value };
+            t.RegisterValueChangedCallback(e => { set(e.newValue); S.Save(); });
+            return t;
+        }
+
+        static VisualElement Option(string title, string desc, VisualElement control)
+        {
+            var o = Div("ue-option");
+            var text = Div("ue-option-text");
+            text.Add(Text(title, "ue-option-title"));
+            text.Add(Text(desc, "ue-option-desc"));
+            o.Add(text); o.Add(control);
+            return o;
+        }
+
+        // ------------------------------------------------------------------ step 4: convert
+
+        void RenderConvert()
+        {
+            _body.Add(Text("Pronto para converter", "ue-title"));
+            _body.Add(Text($"{_registry?.project} → {S.outputRoot}/{_registry?.project}", "ue-subtitle"));
+            var pane = Div("ue-pane", "ue-pane--side"); pane.style.width = StyleKeyword.Auto; pane.style.maxWidth = 560;
+            foreach (var g in _tree.CheckedAssets.GroupBy(a => a.type).OrderByDescending(g => g.Count()))
+            {
+                var r = Div("ue-stat");
+                var k = Div("ue-stat-key"); k.Add(Div("ue-row-dot", "t-" + g.Key)); k.Add(Text(AssetTreeView.ShortType(g.Key), null));
+                r.Add(k); r.Add(Text(g.Count().ToString(), "ue-stat-val"));
+                pane.Add(r);
+            }
+            pane.Add(Div("ue-hr"));
+            pane.Add(KV("Rig", S.defaultRig.ToString()));
+            pane.Add(KV("Root motion", S.autoRootMotion ? "Automático" : "Desligado"));
+            pane.Add(KV("Notifies", S.importNotifiesAsEvents ? "Animation Events" : "Ignorados"));
+            _body.Add(pane);
+            _body.Add(LogBox(false));
         }
 
         void Convert() => AddLog(LogLevel.Warning, "Conversão chega na Fase 1b.");
 
-        void OnDisable() => _proc?.Cancel();
+        // ------------------------------------------------------------------ log
 
-        // ------------------------------------------------------------------ helpers
-
-        void AddLog(LogLevel lvl, string msg) => AddLog(lvl, msg, false);
-
-        void AddLog(LogLevel lvl, string msg, bool ok)
+        VisualElement LogBox(bool collapsedIfEmpty)
         {
-            if (_console == null) return;
+            var box = new ScrollView(); box.AddToClassList("ue-log-box");
+            if (collapsedIfEmpty && _log.Count == 0) box.AddToClassList("ue-log-box--collapsed");
+            foreach (var (l, m, ok) in _log) box.Add(LogLine(l, m, ok));
+            _logBox = box;
+            return box;
+        }
+
+        void AddLog(LogLevel lvl, string msg, bool ok = false)
+        {
+            _log.Add((lvl, msg, ok));
+            if (_logBox == null || _logBox.panel == null) return;
+            _logBox.RemoveFromClassList("ue-log-box--collapsed");
+            ((ScrollView)_logBox).Add(LogLine(lvl, msg, ok));
+            _logBox.schedule.Execute(() => ((ScrollView)_logBox).scrollOffset = new Vector2(0, float.MaxValue));
+        }
+
+        static Label LogLine(LogLevel lvl, string msg, bool ok)
+        {
             var l = Text(msg, "ue-log");
             if (ok) l.AddToClassList("ue-log--ok");
             else if (lvl == LogLevel.Warning) l.AddToClassList("ue-log--warning");
             else if (lvl == LogLevel.Error) l.AddToClassList("ue-log--error");
-            _console.Add(l);
-            if (_console.childCount > 500) _console.RemoveAt(0);
-            _console.schedule.Execute(() => _console.scrollOffset = new Vector2(0, float.MaxValue));
+            return l;
         }
+
+        void OnDisable() => _proc?.Cancel();
+
+        // ------------------------------------------------------------------ helpers
 
         static VisualElement Div(params string[] classes)
         {
@@ -461,18 +469,18 @@ namespace UE2Unity.Editor.UI
 
         static Button Btn(string text, Action onClick, string extraClass = null)
         {
-            var b = onClick != null ? new Button(onClick) { text = text } : new Button { text = text };
+            var b = new Button(onClick) { text = text };
             b.AddToClassList("ue-btn");
             if (extraClass != null) b.AddToClassList(extraClass);
             return b;
         }
 
-        static VisualElement Prop(string key, string val)
+        static VisualElement KV(string k, string v)
         {
-            var row = Div("ue-prop");
-            row.Add(Text(key, "ue-prop-key"));
-            row.Add(Text(val ?? "—", "ue-prop-val"));
-            return row;
+            var r = Div("ue-kv");
+            r.Add(Text(k, "ue-kv-k"));
+            r.Add(Text(v ?? "—", "ue-kv-v"));
+            return r;
         }
     }
 }
