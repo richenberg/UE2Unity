@@ -23,3 +23,7 @@ Formato: **ID - Decisão.** *Porquê.* Para mudar uma decisão, adicione uma nov
 - **D19 - Root Transform Rotation: Bake Into Pose, Based Upon Original, Offset 180°.** *Body Orientation varia por clip nos strafes; "Original" é consistente, e UE olha para +Y → Unity -Z, daí o offset.*
 - **D20 - Root motion: Automático / Sempre no lugar / Sempre root motion.** Altura e rotação são sempre baked; XZ é extraído (root motion) ou baked pelo centro de massa (no lugar).
 - **D21 - Saída espelha `/Game` direto em `Assets/UE2Unity/`** (sem subpasta do projeto).
+- **D22 - BlendSpace → AnimatorController com BlendTree** (1D: Simple1D; 2D: FreeformCartesian2D), parâmetros com os nomes e valores da Unreal (Speed em cm/s). AimOffsets são pulados (aditivos em mesh space).
+- **D23 - Montage → `.anim`** copiado do clip do 1º segmento, com `OnUESection`. Tempos das seções vêm do export T3D (`CompositeSections` não é exposto ao Python).
+- **D24 - Root motion vertical** é extraído quando o root sobe/desce mais de 10 cm (escaladas); senão a altura fica na pose.
+- **D25 - `get_num_frames()` na 5.8 conta intervalos**: `lastFrame = frames` (com `frames - 1` os notifies atrasavam ~3%).

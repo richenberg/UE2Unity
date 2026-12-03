@@ -26,7 +26,7 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
-        public const int ImporterVersion = 6;   // 6: BlendSpaces + Montages
+        public const int ImporterVersion = 8;   // 8: full clip length (frame count fix)
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {
@@ -167,6 +167,8 @@ namespace UE2Unity.Editor.Import
 
         public static readonly Dictionary<string, Job> Pending = new();
 
+        const float VerticalRootMotionCm = 10f;   // UE root Z displacement above this => vertical root motion
+
         static readonly string[] LoopHints = { "loop", "idle", "walk", "jog", "run", "sprint", "cycle", "strafe", "crouch_fwd" };
 
         public override int GetPostprocessOrder() => 100;
@@ -226,7 +228,8 @@ namespace UE2Unity.Editor.Import
             var clip = clips[0];
             clip.name = a.name;
             clip.firstFrame = 0;
-            clip.lastFrame = Mathf.Max(1, a.frames - 1);   // UE frame count is inclusive of the last key
+            // UE5 get_num_frames() counts frame *intervals* (length * fps), so the last key is at index "frames".
+            if (a.frames > 0) clip.lastFrame = a.frames;
 
             var lower = a.name.ToLowerInvariant();
             clip.loopTime = LoopHints.Any(lower.Contains);
@@ -243,6 +246,9 @@ namespace UE2Unity.Editor.Import
             clip.keepOriginalPositionY = true;
             if (UsesRootMotion(a, s))
             {
+                // Climbs, ledges, stairs: the root really goes up/down, so extract height too.
+                if (a.rootDelta != null && a.rootDelta.Length == 3 && Mathf.Abs(a.rootDelta[2]) > VerticalRootMotionCm)
+                    clip.lockRootHeightY = false;
                 clip.lockRootPositionXZ = false;        // extracted: moves the GameObject when Animator.applyRootMotion
                 clip.keepOriginalPositionXZ = true;
             }
