@@ -18,7 +18,7 @@ namespace UE2Unity.Editor.Import
     /// </summary>
     public static class MaterialImporter
     {
-        enum Slot { None, BaseColor, Normal, ORM, RMA, MSR, Roughness, Metallic, AO, Emissive }
+        enum Slot { None, BaseColor, Normal, ORM, RMA, MSR, RAOH, RHAO, Roughness, Metallic, AO, Emissive }
 
         public static void Import(string stagingDir, List<ManifestAsset> materials, Dictionary<string, ManifestAsset> texByPath,
             Dictionary<string, string> unityPathOf, string outRoot, ConversionState state, bool rulesChanged, ImportReport report)
@@ -67,7 +67,7 @@ namespace UE2Unity.Editor.Import
             {
                 if (t.texture == null || !texByPath.TryGetValue(t.texture, out var tex)) continue;
                 // Secondary layers (patterns, decals, detail maps) must not steal the main slots.
-                if (Has(t.name, "pattern", "detail", "logo", "decal", "overlay")) continue;
+                if (Has(t.name, "pattern", "detail", "logo", "decal", "overlay", "toplayer", "top layer", "moss")) continue;
                 if (Has(t.name, "tintmask", "colormask", "idmask", "colorid")) { tintMask ??= tex; continue; }
                 var slot = Classify(t.name, tex);
                 if (slot == Slot.None) { unclassified.Add(tex); continue; }
@@ -99,7 +99,7 @@ namespace UE2Unity.Editor.Import
             if (tint == null && !slots.ContainsKey(Slot.BaseColor) && a.constColors is { Count: > 0 } && a.constColors[0].v is { Length: >= 3 } cv)
                 mat.SetColor("_BaseColor", new Color(cv[0], cv[1], cv[2]).gamma);   // flat material: color hard-coded in the graph
             if (tint?.value is { Length: >= 3 })
-                mat.SetColor("_BaseColor", new Color(tint.value[0], tint.value[1], tint.value[2], 1f));
+                mat.SetColor("_BaseColor", new Color(tint.value[0], tint.value[1], tint.value[2], 1f).gamma);   // UE vectors are linear
 
             // Normal
             if (slots.TryGetValue(Slot.Normal, out var nm))
@@ -119,6 +119,8 @@ namespace UE2Unity.Editor.Import
             if (slots.TryGetValue(Slot.ORM, out packed)) ch = (2, 1, 0);
             else if (slots.TryGetValue(Slot.RMA, out packed)) ch = (1, 0, 2);
             else if (slots.TryGetValue(Slot.MSR, out packed)) ch = (0, 2, -1);
+            else if (slots.TryGetValue(Slot.RAOH, out packed)) ch = (-1, 0, 1);   // stylized packs: Rough / AO / Height
+            else if (slots.TryGetValue(Slot.RHAO, out packed)) ch = (-1, 0, 2);
             var rough = slots.GetValueOrDefault(Slot.Roughness);
             var metal = slots.GetValueOrDefault(Slot.Metallic);
             if (packed != null || rough != null || metal != null)
@@ -175,10 +177,40 @@ namespace UE2Unity.Editor.Import
                 mat.SetOverrideTag("RenderType", "Transparent");
                 mat.renderQueue = (int)RenderQueue.Transparent;
             }
+            if (Has(a.name, "water") || Has(a.parent, "water")) MakeWater(mat, a, report);
             if (a.twoSided) mat.SetFloat("_Cull", 0f);
 
             if (slots.Count == 0 && (a.textures?.Count ?? 0) > 0)
                 report.Info($"{a.name}: no texture matched a known slot — check the material by hand.");
+        }
+
+        /// <summary>
+        /// UE water materials are opaque graphs (refraction, depth absorption, scattering) that URP Lit cannot
+        /// express; the textures are height/normal maps, not colour. Approximate: transparent, smooth surface
+        /// in the scattering colour, keeping the normal map.
+        /// </summary>
+        static void MakeWater(Material mat, ManifestAsset a, ImportReport report)
+        {
+            var sc = a.vectors?.FirstOrDefault(v => Has(v.name, "scattering", "watercolor", "shallow", "color"));
+            var c = sc?.value is { Length: >= 3 } ? new Color(sc.value[0], sc.value[1], sc.value[2]).gamma : new Color(0.1f, 0.4f, 0.5f);
+            c.a = 0.75f;
+            mat.SetTexture("_BaseMap", null);
+            mat.SetColor("_BaseColor", c);
+            mat.SetFloat("_Metallic", 0f);
+            mat.SetFloat("_Smoothness", 0.95f);
+            mat.SetTexture("_MetallicGlossMap", null);
+            mat.DisableKeyword("_METALLICSPECGLOSSMAP");
+            mat.SetFloat("_AlphaClip", 0f);
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_Blend", 0f);
+            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            report.Info($"{a.name}: water material approximated (transparent, scattering colour, normal map).");
         }
 
         static bool Has(string s, params string[] keys)
@@ -203,6 +235,8 @@ namespace UE2Unity.Editor.Import
                 if (Has(n, "orm", "arm", "occlusionroughnessmetal", "aoroughnessmetal")) return Slot.ORM;
                 if (Has(n, "rma", "roughnessmetallicao", "roughmetalao")) return Slot.RMA;
                 if (Has(n, "msr", "metalspecrough")) return Slot.MSR;
+                if (Has(n, "raoh")) return Slot.RAOH;
+                if (Has(n, "rhao")) return Slot.RHAO;
                 if (Has(n, "rough")) return Slot.Roughness;
                 if (Has(n, "metal")) return Slot.Metallic;
                 if (Has(n, "ambientocclusion", "occlusion")) return Slot.AO;
@@ -214,13 +248,17 @@ namespace UE2Unity.Editor.Import
             if (s != null) return s.Value;
 
             var name = tex.name ?? "";
-            var suffix = name.Contains('_') ? name.Substring(name.LastIndexOf('_') + 1).ToLowerInvariant() : "";
+            // Last non-numeric token: T_RockSurface_D_02 -> "d".
+            var tokens = name.Split('_').Where(x => x.Length > 0 && !x.All(char.IsDigit)).ToArray();
+            var suffix = tokens.Length > 1 ? tokens[^1].ToLowerInvariant() : "";
             switch (suffix)
             {
                 case "n": case "nrm": case "nor": case "normal": return Slot.Normal;
                 case "orm": case "arm": case "mrao": return Slot.ORM;
                 case "rma": return Slot.RMA;
                 case "msr": return Slot.MSR;
+                case "raoh": return Slot.RAOH;
+                case "rhao": return Slot.RHAO;
                 case "r": case "rough": case "roughness": return Slot.Roughness;
                 case "m": case "metal": case "metallic": return Slot.Metallic;
                 case "ao": case "occ": return Slot.AO;

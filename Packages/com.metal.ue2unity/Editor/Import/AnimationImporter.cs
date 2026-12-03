@@ -26,7 +26,7 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
-        public const int ImporterVersion = 11;  // 11: cloth sections kept, graph constant colors, scene text/post
+        public const int ImporterVersion = 12;  // 12: linear tints, RAOH/RHAO packs, top-layer skip, water
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {
