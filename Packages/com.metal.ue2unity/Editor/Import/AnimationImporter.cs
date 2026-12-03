@@ -286,7 +286,17 @@ namespace UE2Unity.Editor.Import
         /// <summary>UE simple collision arrives as UCX_<mesh>_NN nodes: turn them into convex MeshColliders.</summary>
         void OnPostprocessModel(GameObject root)
         {
-            if (!Pending.TryGetValue(assetPath, out var job) || job.Asset.type != "StaticMesh") return;
+            if (!Pending.TryGetValue(assetPath, out var job)) return;
+            if (job.Asset.type == "SkeletalMesh" && job.Asset.clothSlots is { Count: > 0 })
+            {
+                var cloths = ClothSetup.ApplyToModel(root, slot =>
+                {
+                    var hit = job.Materials.FirstOrDefault(m => m.slot.slot == slot);
+                    return hit.unityPath != null ? AssetDatabase.LoadAssetAtPath<Material>(hit.unityPath) : null;
+                });
+                if (cloths == 0) Debug.LogWarning($"[UE2Unity] {job.Asset.uePath}: cloth slots {string.Join(", ", job.Asset.clothSlots)} not found in the FBX");
+            }
+            if (job.Asset.type != "StaticMesh") return;
             int n = 0;
             foreach (var t in root.GetComponentsInChildren<Transform>(true).Where(t => t.name.StartsWith("UCX_")).ToList())
             {

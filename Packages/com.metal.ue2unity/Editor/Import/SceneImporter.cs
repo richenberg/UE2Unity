@@ -40,10 +40,14 @@ namespace UE2Unity.Editor.Import
             {
                 var dst = $"{outRoot}/{w.uePath.Substring("/Game/".Length)}.unity";
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                // A scene that is open cannot be saved over from another scene, so rebuild it in place.
+                var open = SceneManager.GetSceneByPath(dst);
+                bool wasOpen = open.IsValid() && open.isLoaded;
+                if (wasOpen) foreach (var g in open.GetRootGameObjects()) Object.DestroyImmediate(g);
+                var scene = wasOpen ? open : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                 try
                 {
-                    int placed = 0, missing = 0, off = 0;
+                    int placed = 0, missing = 0, off = 0, cloths = 0;
                     float worst = 0;
                     var root = new GameObject(w.name);
                     SceneManager.MoveGameObjectToScene(root, scene);
@@ -59,6 +63,7 @@ namespace UE2Unity.Editor.Import
                         go.transform.SetPositionAndRotation(Pos(a.pos), Rot(a.rot));
                         go.transform.localScale = Scale(a.scale);
                         ApplyOverrides(go, a, byPath, unityPathOf);
+                        if (go.GetComponentInChildren<Cloth>(true) != null) cloths++;
                         placed++;
 
                         if (a.boundsCenter is { Length: 3 })
@@ -88,14 +93,14 @@ namespace UE2Unity.Editor.Import
                         pendingProfile = null;
                     }
                     EditorSceneManager.SaveScene(scene, dst);
-                    report.Info($"{w.name}: {placed} objects, {w.lights?.Count ?? 0} lights" +
+                    report.Info($"{w.name}: {placed} objects, {w.lights?.Count ?? 0} lights" + (cloths > 0 ? $", {cloths} with Cloth" : "") +
                                 (missing > 0 ? $", {missing} meshes missing" : "") +
                                 $". Placement check: worst {worst * 100:F1} cm" + (off > 0 ? $", {off} off by > {ToleranceM * 100:F0} cm" : "") + ".");
-                    if (exists(dst)) report.Updated++; else report.Created++;
+                    if (wasOpen || exists(dst)) report.Updated++; else report.Created++;
                 }
                 finally
                 {
-                    EditorSceneManager.CloseScene(scene, true);
+                    if (!wasOpen) EditorSceneManager.CloseScene(scene, true);
                 }
             }
 

@@ -177,6 +177,7 @@ MATERIAL_TYPES = ("Material", "MaterialInstanceConstant")
 
 
 TMP_DIR = "/Game/__UE2UnityTmp"
+CLOTH_MARK = "UE2UCloth__"   # Unity looks for this prefix
 
 
 def cloth_slots(mesh):
@@ -194,7 +195,7 @@ def cloth_slots(mesh):
     return out
 
 
-def without_cloth(mesh, pkg):
+def without_cloth(mesh, pkg, cloth):
     """The FBX exporter drops sections bound to cloth. Rewrite the geometry into a fresh LOD
     of a temporary copy (fresh LODs carry no clothing binding), drop the original LOD0, export that.
     Needs the GeometryScripting plugin (enabled on the command line by Unity)."""
@@ -208,7 +209,26 @@ def without_cloth(mesh, pkg):
     if str(oc) != str(oc2) or "SUCCESS" not in str(oc2):
         raise RuntimeError("cloth strip copy failed")
     ses.remove_lods(tmp, list(range(ses.get_lod_count(tmp) - 1)))
-    return tmp
+    # Cloth slots often share their material with a body slot, and Unity merges submeshes that use
+    # one FBX material. A marker material per cloth slot keeps them apart; Unity swaps it back.
+    mats = list(tmp.get_editor_property("materials"))
+    for sm in mats:
+        slot = str(sm.get_editor_property("material_slot_name"))
+        if slot in cloth:
+            base = sm.get_editor_property("material_interface")
+            mname = CLOTH_MARK + slot
+            mpath = TMP_DIR + "/" + mname
+            if not unreal.EditorAssetLibrary.does_asset_exist(mpath):
+                unreal.EditorAssetLibrary.duplicate_asset(base.get_path_name().split(".")[0], mpath)
+            sm.set_editor_property("material_interface", unreal.load_asset(mpath))
+    tmp.set_editor_property("materials", mats)
+    # The FBX exporter spins up a component on the mesh; an edited-in-memory mesh has stale render
+    # data (asserts on MeshObject), so save and reload it first.
+    unreal.EditorAssetLibrary.save_loaded_asset(tmp, False)
+    path = tmp.get_path_name()
+    del tmp
+    unreal.SystemLibrary.collect_garbage()
+    return unreal.load_asset(path)
 
 
 def export_plain(obj, filename):
@@ -565,7 +585,7 @@ def main():
                 cloth = cloth_slots(obj)
                 if cloth:
                     try:
-                        export_fbx(without_cloth(obj, pkg), unreal.SkeletalMeshExporterFBX(), fbx)
+                        export_fbx(without_cloth(obj, pkg, cloth), unreal.SkeletalMeshExporterFBX(), fbx)
                         entry["clothSlots"] = cloth
                     except Exception as e:
                         warn("%s: cloth sections could not be kept (%s); exporting without them" % (pkg, e))
