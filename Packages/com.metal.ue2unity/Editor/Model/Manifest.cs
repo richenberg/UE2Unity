@@ -72,6 +72,21 @@ namespace UE2Unity.Editor.Model
         // World
         public List<SceneActor> actors = new();
         public List<SceneLight> lights = new();
+        public List<SceneText> texts = new();
+
+        // Material extras
+        public List<ColorConst> constColors = new();
+        public List<string> clothSlots = new();
+    }
+
+    [Serializable] public sealed class ColorConst { public float[] v; }
+
+    [Serializable]
+    public sealed class SceneText
+    {
+        public string name, text, align;
+        public float size;
+        public float[] color, pos, rot, scale;
     }
 
     /// <summary>Transforms are raw UE world space (cm, Z-up); SceneImporter converts them.</summary>

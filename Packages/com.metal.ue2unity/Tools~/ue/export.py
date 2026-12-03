@@ -176,6 +176,41 @@ MESH_TYPES = ("StaticMesh", "SkeletalMesh")
 MATERIAL_TYPES = ("Material", "MaterialInstanceConstant")
 
 
+TMP_DIR = "/Game/__UE2UnityTmp"
+
+
+def cloth_slots(mesh):
+    """Material slot names of LOD0 sections bound to a clothing asset."""
+    ses = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
+    out = []
+    try:
+        slots = [str(m.get_editor_property("material_slot_name")) for m in mesh.get_editor_property("materials")]
+        for i in range(ses.get_num_sections(mesh, 0)):
+            if mesh.is_section_using_cloth(i):
+                idx = ses.get_lod_material_slot(mesh, 0, i)
+                out.append(slots[idx] if 0 <= idx < len(slots) else str(i))
+    except Exception as e:
+        warn("cloth check failed: %s" % e)
+    return out
+
+
+def without_cloth(mesh, pkg):
+    """The FBX exporter drops sections bound to cloth. Rewrite the geometry into a fresh LOD
+    of a temporary copy (fresh LODs carry no clothing binding), drop the original LOD0, export that.
+    Needs the GeometryScripting plugin (enabled on the command line by Unity)."""
+    AU = unreal.GeometryScript_AssetUtils
+    ses = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
+    tmp = unreal.EditorAssetLibrary.duplicate_asset(pkg, TMP_DIR + "/" + pkg.rsplit("/", 1)[-1])
+    dm, oc = AU.copy_mesh_from_skeletal_mesh(tmp, unreal.DynamicMesh(), unreal.GeometryScriptCopyMeshFromAssetOptions(), unreal.GeometryScriptMeshReadLOD())
+    wl = unreal.GeometryScriptMeshWriteLOD()
+    wl.set_editor_property("lod_index", ses.get_lod_count(tmp))
+    _r, oc2 = AU.copy_mesh_to_skeletal_mesh(dm, tmp, unreal.GeometryScriptCopyMeshToAssetOptions(), wl)
+    if str(oc) != str(oc2) or "SUCCESS" not in str(oc2):
+        raise RuntimeError("cloth strip copy failed")
+    ses.remove_lods(tmp, list(range(ses.get_lod_count(tmp) - 1)))
+    return tmp
+
+
 def export_plain(obj, filename):
     """Non-FBX export (textures): exporter picked from the file extension."""
     os.makedirs(os.path.dirname(filename), exist_ok=True)
@@ -235,6 +270,29 @@ def material_metadata(mat):
     md["blendMode"] = getattr(bm, "name", str(bm or ""))
     md["twoSided"] = bool(getp(base, "two_sided", False))
     md["parent"] = obj_pkg(base) if inst else None
+    # Hard-coded colors in the graph (no parameters): a fallback base color for flat materials.
+    consts = []
+
+    def walk(node, depth):
+        if node is None or depth > 5 or consts:
+            return
+        cn = node.get_class().get_name()
+        if cn in ("MaterialExpressionConstant3Vector", "MaterialExpressionConstant4Vector"):
+            c = node.get_editor_property("constant")
+            consts.append({"v": [c.r, c.g, c.b]})
+            return
+        if cn == "MaterialExpressionConstant":
+            v = float(node.get_editor_property("r"))
+            consts.append({"v": [v, v, v]})
+            return
+        for n in _call(MEL.get_inputs_for_material_expression, base, node) or []:
+            walk(n, depth + 1)
+
+    try:
+        walk(MEL.get_material_property_input_node(base, unreal.MaterialProperty.MP_BASE_COLOR), 0)
+    except Exception:
+        pass
+    md["constColors"] = consts
     return md
 
 
@@ -253,7 +311,7 @@ def level_metadata(world_pkg):
     """Loads the level and lists mesh components (incl. instances) and lights in world space."""
     unreal.EditorLoadingAndSavingUtils.load_map(world_pkg)
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
-    out, lights = [], []
+    out, lights, texts = [], [], []
     for a in actors:
         label = a.get_actor_label()
         # Lights
@@ -271,6 +329,14 @@ def level_metadata(world_pkg):
             if kind == "Spot":
                 L["angle"] = float(getp(lc, "outer_cone_angle", 44.0)) * 2
             lights.append(L)
+        # 3D text
+        for tc in a.get_components_by_class(unreal.TextRenderComponent):
+            col = getp(tc, "text_render_color")
+            T = {"name": label, "text": str(getp(tc, "text", "")), "size": float(getp(tc, "world_size", 26.0)),
+                 "color": [col.r / 255.0, col.g / 255.0, col.b / 255.0] if col else [1, 1, 1],
+                 "align": str(getattr(getp(tc, "horizontal_alignment"), "name", "LEFT"))}
+            T.update(_xform(tc.get_world_transform()))
+            texts.append(T)
         # Meshes
         for c in a.get_components_by_class(unreal.MeshComponent):
             if not c.is_visible():
@@ -300,7 +366,7 @@ def level_metadata(world_pkg):
                     origin, _ext, _r = unreal.SystemLibrary.get_component_bounds(c)
                     e["boundsCenter"] = vec(origin)
                 out.append(e)
-    return {"actors": out, "lights": lights}
+    return {"actors": out, "lights": lights, "texts": texts}
 
 
 def blendspace_metadata(bs, is_1d):
@@ -496,7 +562,16 @@ def main():
 
             if cls == "SkeletalMesh":
                 obj = unreal.load_asset(object_path(pkg))
-                export_fbx(obj, unreal.SkeletalMeshExporterFBX(), fbx)
+                cloth = cloth_slots(obj)
+                if cloth:
+                    try:
+                        export_fbx(without_cloth(obj, pkg), unreal.SkeletalMeshExporterFBX(), fbx)
+                        entry["clothSlots"] = cloth
+                    except Exception as e:
+                        warn("%s: cloth sections could not be kept (%s); exporting without them" % (pkg, e))
+                        export_fbx(obj, unreal.SkeletalMeshExporterFBX(), fbx)
+                else:
+                    export_fbx(obj, unreal.SkeletalMeshExporterFBX(), fbx)
                 entry["file"] = "fbx/" + rel
                 entry["skeleton"] = skeleton_of(ad)
                 entry["isReferenceMesh"] = ref_mesh.get(entry["skeleton"]) == pkg
@@ -565,6 +640,8 @@ def main():
         log("progress %d/%d %s %s" % (i, total, entry["status"], pkg))
 
     os.makedirs(out_dir, exist_ok=True)
+    if unreal.EditorAssetLibrary.does_directory_exist(TMP_DIR):
+        unreal.EditorAssetLibrary.delete_directory(TMP_DIR)
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=1)
 

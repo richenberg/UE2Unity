@@ -76,7 +76,17 @@ namespace UE2Unity.Editor.Import
                     }
 
                     foreach (var l in w.lights ?? new List<SceneLight>()) AddLight(l, root.transform);
+                    foreach (var tx in w.texts ?? new List<SceneText>()) AddText(tx, root.transform);
+                    AddPostProcess(root.transform);
 
+                    if (pendingProfile != null)
+                    {
+                        var pp = dst.Substring(0, dst.Length - 6) + "_PostProcess.asset";
+                        AssetDatabase.DeleteAsset(pp);
+                        AssetDatabase.CreateAsset(pendingProfile, pp);
+                        foreach (var c in pendingProfile.components) AssetDatabase.AddObjectToAsset(c, pendingProfile);
+                        pendingProfile = null;
+                    }
                     EditorSceneManager.SaveScene(scene, dst);
                     report.Info($"{w.name}: {placed} objects, {w.lights?.Count ?? 0} lights" +
                                 (missing > 0 ? $", {missing} meshes missing" : "") +
@@ -114,6 +124,41 @@ namespace UE2Unity.Editor.Import
                 r.sharedMaterials = r.sharedMaterials.Select(m => m != null && swap.TryGetValue(m, out var o) ? o : m).ToArray();
         }
 
+        static void AddText(SceneText t, Transform parent)
+        {
+            var go = new GameObject("Text " + t.name);
+            go.transform.SetParent(parent, false);
+            go.transform.position = Pos(t.pos);
+            // UE text faces its +X; a Unity TextMesh is read looking down +Z (front faces -Z).
+            go.transform.rotation = Rot(t.rot) * Quaternion.FromToRotation(Vector3.back, new Vector3(SX, 0, 0));
+            go.transform.localScale = Scale(t.scale);
+            var tm = go.AddComponent<TextMesh>();
+            tm.text = t.text;
+            tm.fontSize = 64;
+            tm.characterSize = t.size * 0.01f / (tm.fontSize * 0.1f);   // UE world size (cm) = glyph height
+            tm.color = t.color is { Length: >= 3 } ? new Color(t.color[0], t.color[1], t.color[2]) : Color.white;
+            tm.anchor = (t.align ?? "").Contains("CENTER") ? TextAnchor.LowerCenter : (t.align ?? "").Contains("RIGHT") ? TextAnchor.LowerRight : TextAnchor.LowerLeft;
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            tm.font = font;
+            go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+        }
+
+        /// <summary>UE renders with filmic (ACES-like) tonemapping by default; match it with a global URP Volume.</summary>
+        static void AddPostProcess(Transform parent)
+        {
+            var go = new GameObject("PostProcess (UE filmic)");
+            go.transform.SetParent(parent, false);
+            var vol = go.AddComponent<UnityEngine.Rendering.Volume>();
+            vol.isGlobal = true;
+            var profile = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+            var tm = profile.Add<UnityEngine.Rendering.Universal.Tonemapping>(true);
+            tm.mode.Override(UnityEngine.Rendering.Universal.TonemappingMode.ACES);
+            vol.sharedProfile = profile;
+            pendingProfile = profile;
+        }
+
+        static UnityEngine.Rendering.VolumeProfile pendingProfile;
+
         static void AddLight(SceneLight l, Transform parent)
         {
             if (l.type == "Sky")
@@ -134,7 +179,7 @@ namespace UE2Unity.Editor.Import
             {
                 case "Directional":
                     light.type = LightType.Directional;
-                    light.intensity = Mathf.Clamp(l.intensity * 0.3f, 0.2f, 5f);   // UE lux -> Unity (approx.)
+                    light.intensity = Mathf.Clamp(l.intensity * 0.2f, 0.2f, 5f);   // UE lux -> Unity (approx., with ACES below)
                     break;
                 case "Spot":
                     light.type = LightType.Spot;

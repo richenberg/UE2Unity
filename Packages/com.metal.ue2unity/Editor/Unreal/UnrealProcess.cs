@@ -27,7 +27,7 @@ namespace UE2Unity.Editor.Unreal
             {
                 FileName = UnrealLocator.EditorCmdPath(engineRoot),
                 Arguments = $"\"{uproject}\" -run=pythonscript \"-script={scriptPath.Replace('\\', '/')}\" " +
-                            "-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities " +
+                            "-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities,GeometryScripting " +
                             "-unattended -nop4 -nosplash -NullRHI -stdout -FullStdOutLogOutput",
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -77,7 +77,7 @@ namespace UE2Unity.Editor.Unreal
             {
                 FileName = exe,
                 Arguments = $"\"{uproject}\" \"-ExecutePythonScript={scriptPath.Replace('\\', '/')}\" " +
-                            "-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities " +
+                            "-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities,GeometryScripting " +
                             "-unattended -nop4 -nosplash -RenderOffscreen -NoSound",
                 UseShellExecute = false,
                 CreateNoWindow = true,

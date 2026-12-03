@@ -96,6 +96,8 @@ namespace UE2Unity.Editor.Import
                 if (baked != null) report.Info($"{a.name}: tint mask baked into the base color.");
             }
             var tint = a.vectors?.FirstOrDefault(v => Has(v.name, "basecolor", "base color", "albedo", "tint", "diffuse", "surfacecolor") || v.name.ToLowerInvariant() == "color");
+            if (tint == null && !slots.ContainsKey(Slot.BaseColor) && a.constColors is { Count: > 0 } && a.constColors[0].v is { Length: >= 3 } cv)
+                mat.SetColor("_BaseColor", new Color(cv[0], cv[1], cv[2]).gamma);   // flat material: color hard-coded in the graph
             if (tint?.value is { Length: >= 3 })
                 mat.SetColor("_BaseColor", new Color(tint.value[0], tint.value[1], tint.value[2], 1f));
 

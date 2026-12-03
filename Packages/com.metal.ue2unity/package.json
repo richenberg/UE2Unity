@@ -4,5 +4,6 @@
   "displayName": "UE2Unity",
   "description": "Convert Unreal Engine 5 assets (animations, skeletal/static meshes, materials, levels) into Unity URP projects.",
   "unity": "6000.0",
-  "author": { "name": "metal" }
+  "author": { "name": "metal" },
+  "dependencies": { "com.unity.render-pipelines.universal": "17.0.0" }
 }
