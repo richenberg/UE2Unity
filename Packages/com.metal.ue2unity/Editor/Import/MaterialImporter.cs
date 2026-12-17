@@ -66,14 +66,20 @@ namespace UE2Unity.Editor.Import
             foreach (var t in a.textures ?? new List<MatTexture>())
             {
                 if (t.texture == null || !texByPath.TryGetValue(t.texture, out var tex)) continue;
-                // Secondary layers (patterns, decals, detail maps) must not steal the main slots.
-                if (Has(t.name, "pattern", "detail", "logo", "decal", "overlay", "toplayer", "top layer", "moss")) continue;
+                // Engine/utility textures (T_White, T_WhiteLinear, FlatNormal...) are neutral inputs scaled by
+                // scalars in the graph; mapping them would make whole materials metallic or glowing white.
+                if (IsUtility(tex)) continue;
                 if (Has(t.name, "tintmask", "colormask", "idmask", "colorid")) { tintMask ??= tex; continue; }
+                // Secondary layers (patterns, decals, detail maps, noise, wind, puddles...) must not steal the main slots.
+                if (IsJunk(t.name, tex)) continue;
                 var slot = Classify(t.name, tex);
+                if (slot == Slot.BaseColor) continue;   // chosen by score below
                 if (slot == Slot.None) { unclassified.Add(tex); continue; }
                 slots.TryAdd(slot, tex);
             }
-            if (!slots.ContainsKey(Slot.BaseColor))
+            var baseParam = PickBaseColor(a, texByPath, out var bcPick);
+            if (bcPick != null) slots[Slot.BaseColor] = bcPick;
+            else
             {
                 var guess = unclassified.OrderByDescending(t => t.srgb).FirstOrDefault(t => !t.isNormalMap);
                 if (guess != null) slots[Slot.BaseColor] = guess;
@@ -95,7 +101,7 @@ namespace UE2Unity.Editor.Import
                 if (mat.GetTexture("_BaseMap") == null) mat.SetTexture("_BaseMap", baked ?? Load(bc));
                 if (baked != null) report.Info($"{a.name}: tint mask baked into the base color.");
             }
-            var tint = a.vectors?.FirstOrDefault(v => Has(v.name, "basecolor", "base color", "albedo", "tint", "diffuse", "surfacecolor") || v.name.ToLowerInvariant() == "color");
+            var tint = PickTint(a, baseParam);
             if (tint == null && !slots.ContainsKey(Slot.BaseColor) && a.constColors is { Count: > 0 } && a.constColors[0].v is { Length: >= 3 } cv)
                 mat.SetColor("_BaseColor", new Color(cv[0], cv[1], cv[2]).gamma);   // flat material: color hard-coded in the graph
             if (tint?.value is { Length: >= 3 })
@@ -149,10 +155,11 @@ namespace UE2Unity.Editor.Import
 
             // Emission
             var emColor = a.vectors?.FirstOrDefault(v => Has(v.name, "emiss", "emit"));
-            if (slots.TryGetValue(Slot.Emissive, out var em))
+            var emIntensity = Scalar(a, 1f, "emissiveintensity", "emissionintensity", "emissivestrength", "glowintensity");
+            if (slots.TryGetValue(Slot.Emissive, out var em) && emIntensity > 0f)
             {
                 mat.SetTexture("_EmissionMap", Load(em));
-                mat.SetColor("_EmissionColor", emColor?.value is { Length: >= 3 } ? new Color(emColor.value[0], emColor.value[1], emColor.value[2]) : Color.white);
+                mat.SetColor("_EmissionColor", (emColor?.value is { Length: >= 3 } ? new Color(emColor.value[0], emColor.value[1], emColor.value[2]) : Color.white) * emIntensity);
                 mat.EnableKeyword("_EMISSION");
                 mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
             }
@@ -220,6 +227,114 @@ namespace UE2Unity.Editor.Import
             return keys.Any(k => l.Contains(k.Replace("_", "").Replace(" ", "")));
         }
 
+        // Inputs of stylized master materials that are not the surface colour: world-space macro variation,
+        // weather layers, wind, hue noise, puddles, gradients. Matched against the parameter and texture names.
+        static readonly string[] JunkKeys =
+        {
+            "pattern", "detail", "logo", "decal", "overlay", "toplayer", "moss", "noise", "wind", "puddle", "hue",
+            "variance", "strip", "splatter", "gradient", "snow", "sand", "desert", "sparkle", "distance", "macro",
+            "lut", "ramp", "caustic", "cloud", "coverage", "slope", "chroma", "spheremask",
+        };
+        // Texture-name-only junk ("Color Map" is a fine parameter name, T_Grass_ColorMapVol1 is a world tint lookup).
+        static readonly string[] JunkTexKeys = { "colormap", "_cv" };
+
+        internal static bool IsUtility(ManifestAsset tex)
+        {
+            if (tex.uePath != null && tex.uePath.StartsWith("/Engine/")) return true;
+            var n = (tex.name ?? "").ToLowerInvariant();
+            return Has(tex.uePath, "/utility/") || n is "white" or "black" or "defaulttexture" or "flatnormal"
+                || Has(n, "twhite", "tblack", "flatnormal", "defaulttexture", "tuvmap", "baseorm");
+        }
+
+        internal static bool IsJunk(string param, ManifestAsset tex) =>
+            Has(param, JunkKeys) || Has(tex.name, JunkKeys) || JunkTexKeys.Any(k => (tex.name ?? "").ToLowerInvariant().Contains(k));
+
+        static readonly HashSet<string> GenericTokens = new()
+            { "mi", "m", "t", "mat", "bc", "c", "d", "n", "r", "orm", "basecolor", "albedo", "diffuse", "color", "inst", "master", "texture", "map" };
+
+        /// <summary>Meaningful words of an asset name: MI_RockSpire_Rocks -> {rock, spire, rocks}.</summary>
+        static HashSet<string> Tokens(string name)
+        {
+            var spaced = System.Text.RegularExpressions.Regex.Replace(name ?? "", "([a-z])([A-Z])", "$1_$2");
+            return new HashSet<string>(spaced.Split('_', ' ', '-')
+                .Select(p => p.ToLowerInvariant())
+                .Where(p => p.Length >= 3 && !p.All(char.IsDigit) && !GenericTokens.Contains(p)));
+        }
+
+        static string Suffix(string name)
+        {
+            var t = (name ?? "").Split('_').Where(x => x.Length > 0 && !x.All(char.IsDigit)).ToArray();
+            return t.Length > 1 ? t[^1].ToLowerInvariant() : "";
+        }
+
+        static readonly string[] NonColorSuffixes =
+            { "n", "nrm", "normal", "orm", "arm", "rma", "msr", "raoh", "rhao", "r", "rough", "m", "ao", "e", "h", "height", "disp", "mask", "o", "op", "opacity", "alpha", "emissive" };
+        static readonly string[] ColorSuffixes = { "bc", "c", "d", "albedo", "diffuse", "basecolor", "col", "color" };
+
+        /// <summary>
+        /// Picks the surface colour texture of a (usually stylized, many-input) master material by score instead of
+        /// "first parameter containing color": colour suffix (_BC/_C/_D), parameter name, sRGB, and words shared with the
+        /// material's own name (MI_TreeLeaves_01 -> T_Leaves_Round_01_C, not the bark). Masked materials whose only
+        /// colour input is a mask (leaf cut-outs tinted by a vector) fall back to that mask. Returns the parameter name.
+        /// </summary>
+        static string PickBaseColor(ManifestAsset a, Dictionary<string, ManifestAsset> texByPath, out ManifestAsset pick)
+        {
+            pick = null;
+            string param = null; int best = int.MinValue;
+            var matTokens = Tokens(a.name);
+            foreach (var t in a.textures ?? new List<MatTexture>())
+            {
+                if (t.texture == null || !texByPath.TryGetValue(t.texture, out var tex)) continue;
+                if (IsUtility(tex) || tex.isNormalMap || IsJunk(t.name, tex)) continue;
+                if (Has(t.name, "normal", "rough", "metal", "occlusion", "emiss", "height", "opacity", "alpha", "specular", "mask") || HasWord(t.name, "orm", "arm", "rma", "msr", "raoh", "rhao")) continue;
+                var sx = Suffix(tex.name);
+                if (NonColorSuffixes.Contains(sx)) continue;
+                int s = 0;
+                if (ColorSuffixes.Contains(sx)) s += 3;
+                if (Has(t.name, "basecolor", "albedo", "diffuse")) s += 3;
+                else if (Has(t.name, "color", "colour", "texture", "tex")) s += 1;
+                if (tex.srgb) s += 1;
+                s += 2 * Tokens(tex.name).Count(matTokens.Contains);
+                if (string.IsNullOrEmpty(t.name)) s -= 1;
+                if (s > best) { best = s; pick = tex; param = t.name; }
+            }
+            if (pick == null && (a.blendMode ?? "").ToUpperInvariant().Contains("MASKED"))
+            {
+                foreach (var t in a.textures ?? new List<MatTexture>())
+                    if (t.texture != null && texByPath.TryGetValue(t.texture, out var tex) && !IsUtility(tex) && !tex.isNormalMap
+                        && Has(t.name, "mask", "opacity", "leaf") && !Has(t.name, JunkKeys))
+                    { pick = tex; param = t.name; break; }
+            }
+            return param;
+        }
+
+        static readonly string[] TintJunk =
+            { "reflection", "emiss", "sss", "subsurface", "wind", "moss", "snow", "sparkle", "desert", "distant", "gradient", "stem",
+              "overlay", "strip", "fresnel", "rim", "fog", "direction", "offgrass", "coverage", "puddle", "water", "sand", "dirt" };
+
+        /// <summary>
+        /// The vector that tints the chosen base texture: one sharing a word with the texture's parameter
+        /// ("Rock Texture" -> "Rock Tint"), else a generic base-colour / tint vector. Weather/reflection/SSS vectors are ignored.
+        /// </summary>
+        static MatVector PickTint(ManifestAsset a, string baseParam)
+        {
+            var cands = (a.vectors ?? new List<MatVector>()).Where(v => v.value is { Length: >= 3 } && !Has(v.name, TintJunk)).ToList();
+            var pTokens = Tokens(baseParam);
+            pTokens.ExceptWith(new[] { "texture", "tex", "map", "color", "colour" });
+            var related = cands.FirstOrDefault(v => Has(v.name, "tint", "color", "colour") && Tokens(v.name).Any(pTokens.Contains));
+            if (related != null) return related;
+            return cands.FirstOrDefault(v => Has(v.name, "basecolor", "albedo", "diffuse", "surfacecolor", "colortint", "leafcolor", "texturetint"))
+                ?? cands.FirstOrDefault(v => (v.name ?? "").Trim().ToLowerInvariant() is "color" or "tint");
+        }
+
+        /// <summary>Whole-word match on the name's words (split on separators and camelCase).</summary>
+        static bool HasWord(string s, params string[] keys)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            var spaced = System.Text.RegularExpressions.Regex.Replace(s, "([a-z])([A-Z])", "$1_$2");
+            return spaced.Split('_', ' ', '-', '.').Select(w => w.ToLowerInvariant()).Any(keys.Contains);
+        }
+
         static float Scalar(ManifestAsset a, float def, params string[] keys)
         {
             var v = a.scalars?.FirstOrDefault(x => Has(x.name, keys));
@@ -232,11 +347,12 @@ namespace UE2Unity.Editor.Import
             Slot? byName(string n)
             {
                 if (Has(n, "normal")) return Slot.Normal;
-                if (Has(n, "orm", "arm", "occlusionroughnessmetal", "aoroughnessmetal")) return Slot.ORM;
-                if (Has(n, "rma", "roughnessmetallicao", "roughmetalao")) return Slot.RMA;
-                if (Has(n, "msr", "metalspecrough")) return Slot.MSR;
-                if (Has(n, "raoh")) return Slot.RAOH;
-                if (Has(n, "rhao")) return Slot.RHAO;
+                // Short pack names only as whole words: "Color Map" contains "orm", "Normal" contains "rma".
+                if (HasWord(n, "orm", "arm", "mrao") || Has(n, "occlusionroughnessmetal", "aoroughnessmetal")) return Slot.ORM;
+                if (HasWord(n, "rma") || Has(n, "roughnessmetallicao", "roughmetalao")) return Slot.RMA;
+                if (HasWord(n, "msr") || Has(n, "metalspecrough")) return Slot.MSR;
+                if (HasWord(n, "raoh")) return Slot.RAOH;
+                if (HasWord(n, "rhao")) return Slot.RHAO;
                 if (Has(n, "rough")) return Slot.Roughness;
                 if (Has(n, "metal")) return Slot.Metallic;
                 if (Has(n, "ambientocclusion", "occlusion")) return Slot.AO;
