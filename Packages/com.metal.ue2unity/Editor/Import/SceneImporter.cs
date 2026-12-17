@@ -91,7 +91,7 @@ namespace UE2Unity.Editor.Import
                     if (w.lights?.Any(l => l.type == "Sky") == true || env?.atmosphere?.Present == true)
                         SetSky(dst.Substring(0, dst.Length - 6) + "_Sky.mat", env?.atmosphere);
                     if (env?.atmosphere?.Present == true) TintSunByAtmosphere(root.transform, w.lights, env.atmosphere);
-                    SetFog(env?.fog);
+                    SetFog(env?.fog, w.actors);
                     var probe = AddReflectionProbe(root.transform);
                     // Rendering only works once the import has finished, so meter afterwards.
                     if (pendingProfile != null && pendingProfile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var caPre)) caPre.postExposure.Override(0f);
@@ -267,7 +267,15 @@ namespace UE2Unity.Editor.Import
             foreach (var r in rs.Skip(1)) b.Encapsulate(r.bounds);
             var go = new GameObject("ReflectionProbe");
             go.transform.SetParent(root, false);
-            go.transform.position = new Vector3(b.center.x, b.min.y + 1.6f, b.center.z);   // about eye height
+            // About eye height above whatever is under the level's centre (terrain or meshes). The lowest point of
+            // the bounds can lie far below the ground in valley maps, and metering exposure there reads dark.
+            float ground = b.min.y;
+            Physics.SyncTransforms();
+            if (Physics.Raycast(new Vector3(b.center.x, b.max.y + 10f, b.center.z), Vector3.down, out var hit, b.size.y + 20f))
+                ground = hit.point.y;
+            else foreach (var t in root.GetComponentsInChildren<Terrain>())
+                ground = Mathf.Max(ground, t.SampleHeight(b.center) + t.transform.position.y);
+            go.transform.position = new Vector3(b.center.x, ground + 1.6f, b.center.z);
             var p = go.AddComponent<ReflectionProbe>();
             p.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
             p.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
@@ -463,17 +471,27 @@ namespace UE2Unity.Editor.Import
             }
         }
 
-        /// <summary>ExponentialHeightFog -> Unity exponential distance fog (no height falloff in URP's built-in fog).</summary>
-        static void SetFog(SceneFog fog)
+        /// <summary>
+        /// ExponentialHeightFog -> Unity linear distance fog. URP's built-in fog has no height falloff, and UE's fog is
+        /// densest at the fog actor's height and thins above it, so a uniform exponential fog at that density buries
+        /// levels whose content sits high above it. Take UE's density where the level's content is (median actor
+        /// height + eye height), start at UE's start distance and end where UE's transmittance would drop to ~5%.
+        /// </summary>
+        static void SetFog(SceneFog fog, List<SceneActor> actors)
         {
             RenderSettings.fog = fog != null && fog.Present;
             if (!RenderSettings.fog) return;
-            RenderSettings.fogMode = FogMode.Exponential;
-            // UE's fog density is per 1000 world units (cm) at the fog height, i.e. per 10 m.
-            // Density falls off with height above the fog actor: d * exp(-falloff * dh / 1000 cm). Take it at
-            // eye height (~1.7 m above world origin), where the camera usually is.
-            float dh = 170f - fog.height;
-            RenderSettings.fogDensity = fog.density * Mathf.Exp(-fog.heightFalloff * dh / 1000f) / 10f;
+            var zs = actors?.Where(a => a.pos is { Length: >= 3 }).Select(a => a.pos[2]).OrderBy(z => z).ToList();
+            float refZ = (zs is { Count: > 0 } ? zs[zs.Count / 2] : 0f) + 170f;
+            // UE's fog density is per 1000 world units (cm) at the fog height, i.e. per 10 m; it falls off as
+            // exp(-falloff * dh / 1000 cm) above the fog actor.
+            float dh = Mathf.Max(0f, refZ - fog.height);
+            float perMetre = Mathf.Max(fog.density * Mathf.Exp(-fog.heightFalloff * dh / 1000f) / 10f, 1e-5f);
+            float start = Mathf.Max(0f, fog.startDistance / 100f);
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogStartDistance = start;
+            RenderSettings.fogEndDistance = start + 3f / perMetre;   // exp(-3) ~ 5% of the scene left visible
+            RenderSettings.fogDensity = perMetre;                    // used if switched to Exponential by hand
             var c = fog.color is { Length: 3 } && fog.color.Max() > 0 ? new Color(fog.color[0], fog.color[1], fog.color[2]) : new Color(0.45f, 0.64f, 1f);
             float m = Mathf.Max(c.r, c.g, c.b);
             RenderSettings.fogColor = (m > 1 ? c / m : c).gamma;   // UE colours are linear
