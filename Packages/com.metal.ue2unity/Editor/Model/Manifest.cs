@@ -78,10 +78,14 @@ namespace UE2Unity.Editor.Model
 
         // Material extras
         public List<ColorConst> constColors = new();
+        public List<LandscapeLayerInput> landscapeLayers = new();   // landscape materials: what each paint layer shows
         public List<string> clothSlots = new();
     }
 
     [Serializable] public sealed class ColorConst { public float[] v; }
+
+    /// <summary>One input of a LandscapeLayerBlend node: first colour (linear) and texture found upstream.</summary>
+    [Serializable] public sealed class LandscapeLayerInput { public string name, texture, param; public float[] color; }
 
     [Serializable]
     public sealed class SceneText

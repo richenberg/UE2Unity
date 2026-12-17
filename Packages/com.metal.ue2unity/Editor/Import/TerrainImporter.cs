@@ -48,7 +48,7 @@ namespace UE2Unity.Editor.Import
             {
                 var file = Path.Combine(stagingDir, l.file);
                 if (!File.Exists(file)) continue;
-                tl.Add(MakeLayer(l.name, land.layers.Select(x => x.name).ToList(), mat, unityPathOf, basePath, report));
+                tl.Add(MakeLayer(l.name, land.layers.Select(x => x.name).ToList(), mat, byPath, unityPathOf, basePath, report));
                 weights.Add(File.ReadAllBytes(file));
             }
             if (tl.Count > 0)
@@ -82,29 +82,60 @@ namespace UE2Unity.Editor.Import
             report.Info($"{land.name}: terrain {data.size.x:F0}x{data.size.z:F0} m, {res}² heights ({lo / 100f:F1}..{hi / 100f:F1} m), {tl.Count} layers.");
         }
 
-        static TerrainLayer MakeLayer(string name, List<string> allNames, ManifestAsset mat, Dictionary<string, string> unityPathOf,
-            string basePath, ImportReport report)
+        static TerrainLayer MakeLayer(string name, List<string> allNames, ManifestAsset mat, Dictionary<string, ManifestAsset> byPath,
+            Dictionary<string, string> unityPathOf, string basePath, ImportReport report)
         {
             var path = $"{basePath}_Layer_{name}.terrainlayer";
             var layer = AssetDatabase.LoadAssetAtPath<TerrainLayer>(path);
             if (layer == null) { layer = new TerrainLayer(); AssetDatabase.CreateAsset(layer, path); }
 
+            // Noise, wind, colour-map lookups and other stylized extras named after the layer are not its surface.
+            bool Useful(MatTexture t) => !byPath.TryGetValue(t.texture, out var ta) || (!MaterialImporter.IsUtility(ta) && !MaterialImporter.IsJunk(t.name, ta));
+
             // A layer without its own textures ("GrassOnly") borrows from the layer its name contains.
-            var own = Textures(mat, name, allNames);
+            var own = Textures(mat, name, allNames).Where(Useful).ToList();
             if (own.Count == 0)
             {
                 var donor = allNames.Where(n => n != name && name.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0)
                                     .OrderByDescending(n => n.Length).FirstOrDefault();
-                if (donor != null) { own = Textures(mat, donor, allNames); report.Info($"Terrain layer {name}: no textures, using {donor}'s."); }
+                if (donor != null) { own = Textures(mat, donor, allNames).Where(Useful).ToList(); report.Info($"Terrain layer {name}: no textures, using {donor}'s."); }
             }
 
             Texture2D Load(MatTexture t) =>
                 t != null && unityPathOf.TryGetValue(t.texture, out var p) ? AssetDatabase.LoadAssetAtPath<Texture2D>(p) : null;
-            var diffuse = own.FirstOrDefault(t => Has(t.name, "diffuse", "albedo", "basecolor", "color")) ?? own.FirstOrDefault(t => !Has(t.name, "normal", "raoh", "rhao", "orm", "mask"));
+            int ColorScore(MatTexture t)
+            {
+                var tn = byPath.TryGetValue(t.texture, out var ta) ? ta.name ?? "" : "";
+                var sx = tn.Split('_').LastOrDefault(x => x.Length > 0 && !x.All(char.IsDigit))?.ToLowerInvariant();
+                return (Has(t.name, "diffuse", "albedo", "basecolor", "color") ? 2 : 0) + (sx is "bc" or "c" or "d" or "albedo" or "basecolor" ? 2 : 0);
+            }
+            var diffuse = own.Where(t => !Has(t.name, "normal", "raoh", "rhao", "orm", "mask", "rough", "metal", "height", "spec"))
+                             .OrderByDescending(ColorScore).FirstOrDefault();
             var normal = own.FirstOrDefault(t => Has(t.name, "normal"));
             var packed = own.FirstOrDefault(t => Has(t.name, "raoh", "rhao", "orm", "arm"));
 
-            layer.diffuseTexture = Load(diffuse);
+            // What the landscape graph feeds this layer (LandscapeLayerBlend input): a flat colour or a texture.
+            var input = mat?.landscapeLayers?.FirstOrDefault(x => string.Equals(x.name, name, StringComparison.OrdinalIgnoreCase));
+            Texture2D diffuseTex = Load(diffuse);
+            bool flat = false;
+            if (diffuseTex == null && input != null)
+            {
+                if (input.color is { Length: >= 3 })
+                {
+                    diffuseTex = SolidTexture(new Color(input.color[0], input.color[1], input.color[2]), $"{basePath}_Layer_{name}_Color.png");
+                    flat = true;
+                    report.Info($"Terrain layer {name}: flat colour from the landscape graph{(string.IsNullOrEmpty(input.param) ? "" : $" ({input.param})")}.");
+                }
+                else if (!string.IsNullOrEmpty(input.texture) && byPath.TryGetValue(input.texture, out var it) && !MaterialImporter.IsUtility(it))
+                    diffuseTex = Load(new MatTexture { name = input.param, texture = input.texture });
+            }
+
+            layer.diffuseTexture = diffuseTex;
+            // Per-layer tint vector ("Grass Tint", "Rock Tint"): URP terrain multiplies the diffuse by diffuseRemapMax.
+            var tint = flat ? null : mat?.vectors?.Where(v => v.value is { Length: >= 3 } && v.name.StartsWith(name, StringComparison.OrdinalIgnoreCase) && Has(v.name, "tint", "color"))
+                .OrderByDescending(v => Has(v.name, "tint")).FirstOrDefault();
+            layer.diffuseRemapMin = Vector4.zero;
+            layer.diffuseRemapMax = tint != null ? new Vector4(tint.value[0], tint.value[1], tint.value[2], 1f) : Vector4.one;
             layer.normalMapTexture = Load(normal);
             layer.normalScale = 1f;
             if (packed != null) layer.maskMapTexture = MaskMap(Load(packed), packed.name, $"{basePath}_Layer_{name}_Mask.png");
@@ -148,6 +179,19 @@ namespace UE2Unity.Editor.Import
             UnityEngine.Object.DestroyImmediate(t);
             AssetDatabase.ImportAsset(path);
             if (AssetImporter.GetAtPath(path) is TextureImporter ti) { ti.sRGBTexture = false; ti.SaveAndReimport(); }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        /// <summary>Small sRGB texture of one colour (UE linear colour in), for layers painted with a flat colour.</summary>
+        static Texture2D SolidTexture(Color linear, string path)
+        {
+            var c = (Color32)linear.gamma;
+            c.a = 255;
+            var t = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+            t.SetPixels32(Enumerable.Repeat(c, 16).ToArray());
+            File.WriteAllBytes(path, t.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(t);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 

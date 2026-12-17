@@ -313,7 +313,72 @@ def material_metadata(mat):
     except Exception:
         pass
     md["constColors"] = consts
+    md["landscapeLayers"] = landscape_layer_inputs(mat, base, inst)
     return md
+
+
+_TEX_CLASSES = ("MaterialExpressionTextureSample", "MaterialExpressionTextureSampleParameter2D",
+                "MaterialExpressionTextureObjectParameter", "MaterialExpressionTextureObject")
+
+
+def landscape_layer_inputs(mat, base, inst):
+    """Per paint layer of the first LandscapeLayerBlend node feeding the base colour: the first colour source found
+    upstream of that layer's input (a vector parameter with the instance's value, a constant colour) and the first
+    texture. Stylized landscapes often paint flat colours per layer with no texture parameter named after the layer."""
+    root = None
+    for prop in ("MP_BASE_COLOR", "MP_MATERIAL_ATTRIBUTES"):
+        root = _call(MEL.get_material_property_input_node, base, getattr(unreal.MaterialProperty, prop))
+        if root is not None:
+            break
+    if root is None:
+        return []
+    blend, queue, seen = None, [(root, 0)], set()
+    while queue and blend is None:
+        node, d = queue.pop(0)
+        if node is None or d > 40 or node.get_name() in seen:
+            continue
+        seen.add(node.get_name())
+        if node.get_class().get_name() == "MaterialExpressionLandscapeLayerBlend":
+            blend = node
+            break
+        queue += [(n, d + 1) for n in (_call(MEL.get_inputs_for_material_expression, base, node) or [])]
+    if blend is None:
+        return []
+    inputs = _call(MEL.get_inputs_for_material_expression, base, blend) or []
+    out, k = [], 0
+    for layer in blend.get_editor_property("layers"):
+        name = str(layer.get_editor_property("layer_name"))
+        node = inputs[k] if k < len(inputs) else None
+        # Inputs come per layer: the layer input, then a height input for height-blended layers.
+        k += 2 if "HEIGHT" in str(layer.get_editor_property("blend_type")).upper() else 1
+        entry = {"name": name, "color": None, "texture": None, "param": ""}
+        q, s2 = [(node, 0)], set()
+        while q and (entry["color"] is None or entry["texture"] is None):
+            n, d = q.pop(0)
+            if n is None or d > 8 or n.get_name() in s2:
+                continue
+            s2.add(n.get_name())
+            cn = n.get_class().get_name()
+            if entry["color"] is None and cn == "MaterialExpressionVectorParameter":
+                pn = str(n.get_editor_property("parameter_name"))
+                v = _call(MEL.get_material_instance_vector_parameter_value, mat, pn) if inst else None
+                v = v or n.get_editor_property("default_value")
+                entry["color"], entry["param"] = [v.r, v.g, v.b], pn
+            elif entry["color"] is None and cn in ("MaterialExpressionConstant3Vector", "MaterialExpressionConstant4Vector"):
+                c = n.get_editor_property("constant")
+                entry["color"] = [c.r, c.g, c.b]
+            elif entry["texture"] is None and cn in _TEX_CLASSES:
+                t = n.get_editor_property("texture")
+                if "Parameter" in cn:
+                    pn = str(n.get_editor_property("parameter_name"))
+                    t = (_call(MEL.get_material_instance_texture_parameter_value, mat, pn) if inst else None) or t
+                    entry["param"] = entry["param"] or pn
+                if t and isinstance(t, unreal.Texture2D):
+                    entry["texture"] = obj_pkg(t)
+                    continue   # a texture's own inputs are UVs
+            q += [(x, d + 1) for x in (_call(MEL.get_inputs_for_material_expression, base, n) or [])]
+        out.append(entry)
+    return out
 
 
 def texture_metadata(tex):
