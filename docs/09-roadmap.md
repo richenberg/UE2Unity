@@ -28,6 +28,9 @@
   (CliffFalloff/CliffMaskContrast/CliffOffset); pintar essa camada no import a partir da normal.
 - **Rochas**: RockColor e a camada de musgo por cima (TopLayerTexture) ainda não aplicados.
 - **Encostas ensolaradas claras demais**: revisar exposição/brilho do terreno.
+- **Masters estilizados com projeção no mundo** (SoStylized `M_Rock`, `M_Landscape`: textura em escala de mundo,
+  colormap, listras, matiz): URP Lit não reproduz; pedras ficam quase brancas. Assar o material na Unreal
+  (textura base por mesh) ou um shader triplanar próprio (anotado em 2026-12-17).
 
 ### Arquivos
 - **Assets soltos na pasta Maps**: as TerrainLayers e os mask maps (`DemoMap_Landscape_Layer_*`,
