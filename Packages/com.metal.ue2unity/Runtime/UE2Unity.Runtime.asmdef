@@ -1,7 +1,10 @@
 {
   "name": "UE2Unity.Runtime",
   "rootNamespace": "UE2Unity",
-  "references": [],
+  "references": [
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Unity.RenderPipelines.Core.Runtime"
+  ],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": false,
