@@ -322,7 +322,11 @@ namespace UE2Unity.Editor.Import
             var vtCov = a.scalars?.FirstOrDefault(x => Has(x.name, "virtualtexturecoverage"));
             if (vtGrad != null && Switch(a, true, "virtualtextureenabled")) vt = vtGrad.value;
             else if (vtCov != null && Switch(a, false, "virtualtexturingblend")) vt = vtCov.value;
-            if (!(a.wpo || (a.worldTextures?.Count ?? 0) > 0 || cloud || vt > 0)) return;
+            // Whole plant painted by the landscape under it (Orasot M_Grass). Older manifests have no flag: no colour
+            // parameter at all plus a "Top Brightness" scalar is the same graph.
+            bool fromLandscape = a.baseColorFromLandscape ||
+                ((a.vectors == null || a.vectors.Count == 0) && a.scalars != null && a.scalars.Any(x => Has(x.name, "topbrigtness", "topbrightness")));
+            if (!(a.wpo || (a.worldTextures?.Count ?? 0) > 0 || cloud || vt > 0 || fromLandscape)) return;
 
             var emMap = mat.GetTexture("_EmissionMap");
             var emCol = mat.IsKeywordEnabled("_EMISSION") ? mat.GetColor("_EmissionColor") : Color.black;
@@ -338,10 +342,16 @@ namespace UE2Unity.Editor.Import
                 mat.SetVector("_CloudSpeed", sp?.value is { Length: >= 2 } ? new Vector4(sp.value[0], sp.value[1], 0, 0) : Vector4.zero);
             }
             if (mat.HasProperty("_TerrainBlend")) mat.SetFloat("_TerrainBlend", vt);
+            if (fromLandscape && mat.HasProperty("_TerrainTint"))
+            {
+                mat.SetFloat("_TerrainTint", 1f);
+                mat.SetFloat("_TerrainTopBrightness", Scalar(a, 1f, "topbrigtness", "topbrightness"));
+                mat.SetColor("_BaseColor", Color.white);
+            }
             // Two-sided cut-out foliage: UE lights the back of leaves and petals (two-sided foliage / subsurface).
             bool foliage = a.twoSided && (a.blendMode ?? "").ToUpperInvariant().Contains("MASKED");
             if (mat.HasProperty("_Translucency")) mat.SetFloat("_Translucency", foliage ? 0.6f : 0f);
-            report.Info($"{a.name}: stylized shader {name}" + (cloud ? ", world colour noise" : "") + (vt > 0 ? $", landscape colour at the base (gradient {vt:F2})" : "") + ".");
+            report.Info($"{a.name}: stylized shader {name}" + (cloud ? ", world colour noise" : "") + (vt > 0 ? $", landscape colour at the base (gradient {vt:F2})" : "") + (fromLandscape ? ", colour from the landscape" : "") + ".");
         }
 
         /// <summary>
@@ -362,7 +372,8 @@ namespace UE2Unity.Editor.Import
                     if (r == null || mf.sharedMesh == null) continue;
                     float top = mf.sharedMesh.bounds.max.y;
                     foreach (var m in r.sharedMaterials)
-                        if (m != null && m.HasProperty("_TerrainBlendHeight") && m.HasProperty("_TerrainBlend") && m.GetFloat("_TerrainBlend") > 0)
+                        if (m != null && m.HasProperty("_TerrainBlendHeight") && m.HasProperty("_TerrainBlend") &&
+                            (m.GetFloat("_TerrainBlend") > 0 || (m.HasProperty("_TerrainTint") && m.GetFloat("_TerrainTint") > 0)))
                             height[m] = Mathf.Max(height.TryGetValue(m, out var h) ? h : 0f, top);
                 }
             }
@@ -541,6 +552,10 @@ namespace UE2Unity.Editor.Import
         static MatVector PickTint(ManifestAsset a, string baseParam)
         {
             var cands = (a.vectors ?? new List<MatVector>()).Where(v => v.value is { Length: >= 3 } && !Has(v.name, TintJunk)).ToList();
+            // Vertex-gradient leaves (Orasot M_Master_Leaf): "BaseColor" is the near-black inside of the crown and
+            // "GradientColor" the lit outside that covers most of it; BaseColor alone made whole trees black.
+            var gradColor = cands.FirstOrDefault(v => Has(v.name, "gradientcolor"));
+            if (gradColor != null && a.scalars != null && a.scalars.Any(x => Has(x.name, "gradientheight"))) return gradColor;
             var pTokens = Tokens(baseParam);
             pTokens.ExceptWith(new[] { "texture", "tex", "map", "color", "colour" });
             var related = cands.FirstOrDefault(v => Has(v.name, "tint", "color", "colour") && Tokens(v.name).Any(pTokens.Contains));

@@ -80,6 +80,7 @@ namespace UE2Unity.Editor.Model
 
         // Material extras
         public List<ColorConst> constColors = new();
+        public bool baseColorFromLandscape;                          // Base Color = landscape virtual texture, no colour parameter (grass)
         public List<string> baseColorTextures = new();               // textures sampled in the Base Color graph (default values)
         public List<LandscapeLayerInput> landscapeLayers = new();   // landscape materials: what each paint layer shows
         public bool wpo;                                            // World Position Offset connected (wind, sway)

@@ -212,6 +212,9 @@ namespace UE2Unity.Editor.Import
 
         static void AddText(SceneText t, Transform parent)
         {
+            // Packs leave a warning in the level for projects without runtime virtual textures (Orasot "!!!!RTV"):
+            // in UE the landscape covers it once RVT is on; here it would float over the ground.
+            if ((t.text ?? "").IndexOf("virtual texture", System.StringComparison.OrdinalIgnoreCase) >= 0) return;
             var go = new GameObject("Text " + t.name);
             go.transform.SetParent(parent, false);
             go.transform.position = Pos(t.pos);

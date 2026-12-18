@@ -267,6 +267,7 @@ namespace UE2Unity.Editor.Import
             }
             else if (a.type == "StaticMesh")
             {
+                mi.userData = StaticMeshMarker;   // later reimports (Unity's own) still turn UCX_ nodes into colliders
                 mi.importAnimation = false;
                 mi.animationType = ModelImporterAnimationType.None;
                 mi.importBlendShapes = false;
@@ -299,10 +300,21 @@ namespace UE2Unity.Editor.Import
             }
         }
 
-        /// <summary>UE simple collision arrives as UCX_<mesh>_NN nodes: turn them into convex MeshColliders.</summary>
+        /// <summary>Marks a converted static mesh's ModelImporter, so a reimport outside a conversion keeps it right.</summary>
+        public const string StaticMeshMarker = "ue2unity:StaticMesh";
+
+        /// <summary>
+        /// UE simple collision arrives as UCX_<mesh>_NN nodes: turn them into convex MeshColliders. Also on any later
+        /// reimport of a converted static mesh (marked in userData): otherwise the hulls come back as visible grey meshes
+        /// (5_Bioms: 164k grass hulls drawn over the landscape).
+        /// </summary>
         void OnPostprocessModel(GameObject root)
         {
-            if (!Pending.TryGetValue(assetPath, out var job)) return;
+            if (!Pending.TryGetValue(assetPath, out var job))
+            {
+                if (assetImporter.userData == StaticMeshMarker) ConvertCollision(root);
+                return;
+            }
             if (job.Asset.type == "SkeletalMesh" && job.Asset.clothSlots is { Count: > 0 })
             {
                 var cloths = ClothSetup.ApplyToModel(root, slot =>
@@ -313,6 +325,11 @@ namespace UE2Unity.Editor.Import
                 if (cloths == 0) Debug.LogWarning($"[UE2Unity] {job.Asset.uePath}: cloth slots {string.Join(", ", job.Asset.clothSlots)} not found in the FBX");
             }
             if (job.Asset.type != "StaticMesh") return;
+            job.Colliders = ConvertCollision(root);
+        }
+
+        static int ConvertCollision(GameObject root)
+        {
             int n = 0;
             foreach (var t in root.GetComponentsInChildren<Transform>(true).Where(t => t.name.StartsWith("UCX_")).ToList())
             {
@@ -325,7 +342,7 @@ namespace UE2Unity.Editor.Import
                 UnityEngine.Object.DestroyImmediate(mf);
                 n++;
             }
-            job.Colliders = n;
+            return n;
         }
 
         void OnPreprocessAnimation()
