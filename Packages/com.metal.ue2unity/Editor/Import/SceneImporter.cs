@@ -33,6 +33,30 @@ namespace UE2Unity.Editor.Import
 
         public static Vector3 Scale(float[] s) => new Vector3(s[0], s[2], s[1]);
 
+        /// <summary>Cascade components -> instances of the prefabs ParticleImporter made, under one "Particles" group.</summary>
+        static int AddParticles(List<SceneParticle> list, Transform root, Dictionary<string, string> unityPathOf)
+        {
+            if (list == null || list.Count == 0) return 0;
+            var group = new GameObject("Particles").transform;
+            group.SetParent(root, false);
+            int n = 0;
+            foreach (var p in list)
+            {
+                if (!unityPathOf.TryGetValue(p.template ?? "", out var path) || !path.EndsWith(".prefab")) continue;
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab == null) continue;
+                var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root.gameObject.scene);
+                go.name = p.name;
+                go.transform.SetParent(group, false);
+                go.transform.SetPositionAndRotation(Pos(p.pos), Rot(p.rot));
+                go.transform.localScale = Scale(p.scale);
+                if (!p.autoActivate)
+                    foreach (var ps in go.GetComponentsInChildren<ParticleSystem>(true)) { var m = ps.main; m.playOnAwake = false; }
+                n++;
+            }
+            return n;
+        }
+
         public static void Import(string stagingDir, List<ManifestAsset> worlds, Dictionary<string, ManifestAsset> byPath,
             Dictionary<string, string> unityPathOf, string outRoot, ImportReport report)
         {
@@ -122,6 +146,8 @@ namespace UE2Unity.Editor.Import
                     else if (probe != null) { var at = probe.transform.position; var name = w.name; var path = dst; MeterLater(path, at, name, 0, true); }
                     if (prevActive.IsValid() && prevActive != scene && prevActive.isLoaded) SceneManager.SetActiveScene(prevActive);
                     foreach (var tx in w.texts ?? new List<SceneText>()) AddText(tx, root.transform);
+                    int particles = AddParticles(w.particles, root.transform, unityPathOf);
+                    if (particles > 0) report.Info($"{w.name}: {particles} particle systems placed.");
 
                     if (pendingProfile != null)
                     {

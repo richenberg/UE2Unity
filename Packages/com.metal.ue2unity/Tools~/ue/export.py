@@ -15,6 +15,10 @@ import traceback
 
 import unreal
 
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cascade   # Cascade T3D -> JSON (no Unreal dependency)
+
 SCHEMA_VERSION = 1
 AL = unreal.AnimationLibrary
 ROOT_MOTION_EPS_CM = 1.0  # root moving less than this => in-place
@@ -172,6 +176,7 @@ def obj_pkg(obj):
 
 MEL = unreal.MaterialEditingLibrary
 LEVELS = {}   # world package -> level_metadata()
+CASCADE = {}  # particle system package -> cascade.convert() of its T3D
 MESH_TYPES = ("StaticMesh", "SkeletalMesh")
 MATERIAL_TYPES = ("Material", "MaterialInstanceConstant")
 
@@ -229,6 +234,24 @@ def without_cloth(mesh, pkg, cloth):
     del tmp
     unreal.SystemLibrary.collect_garbage()
     return unreal.load_asset(path)
+
+
+def cascade_metadata(pkg):
+    """Cascade system -> cascade.convert() of its T3D text (Python cannot read the emitters directly)."""
+    obj = unreal.load_asset(object_path(pkg))
+    path = os.path.join(OUT_DIR, "cascade", pkg[len("/Game/"):] + ".t3d")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    task = unreal.AssetExportTask()
+    task.set_editor_property("object", obj)
+    task.set_editor_property("filename", path)
+    task.set_editor_property("exporter", unreal.ObjectExporterT3D())
+    task.set_editor_property("automated", True)
+    task.set_editor_property("prompt", False)
+    task.set_editor_property("replace_identical", True)
+    if not unreal.Exporter.run_asset_export_task(task):
+        raise RuntimeError("T3D export failed")
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        return cascade.convert(f.read())
 
 
 def export_plain(obj, filename):
@@ -663,7 +686,7 @@ def level_metadata(world_pkg):
     """Loads the level and lists mesh components (incl. instances) and lights in world space."""
     unreal.EditorLoadingAndSavingUtils.load_map(world_pkg)
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
-    out, lights, texts = [], [], []
+    out, lights, texts, particles = [], [], [], []
     env = {}
     landscapes = []
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
@@ -751,6 +774,14 @@ def level_metadata(world_pkg):
                  "align": str(getattr(getp(tc, "horizontal_alignment"), "name", "LEFT"))}
             T.update(_xform(tc.get_world_transform()))
             texts.append(T)
+        # Cascade particle systems (Niagara is not converted)
+        for pc in a.get_components_by_class(unreal.ParticleSystemComponent):
+            t = getp(pc, "template")
+            if not t or not obj_pkg(t).startswith("/Game/"):
+                continue
+            P = {"name": label, "template": obj_pkg(t), "autoActivate": bool(getp(pc, "auto_activate", True))}
+            P.update(_xform(pc.get_world_transform()))
+            particles.append(P)
         # Meshes
         for c in a.get_components_by_class(unreal.MeshComponent):
             if not c.is_visible():
@@ -796,7 +827,7 @@ def level_metadata(world_pkg):
                     e["boundsCenter"] = vec(origin)
                 out.append(e)
     env["exposureDefaults"] = exposure_defaults()
-    return {"actors": out, "lights": lights, "texts": texts, "environment": env, "landscapes": landscapes}
+    return {"actors": out, "lights": lights, "texts": texts, "particles": particles, "environment": env, "landscapes": landscapes}
 
 
 def sky_sphere_metadata(c):
@@ -1092,11 +1123,20 @@ def main():
                         to_export.add(l["material"])
                     for g in l.get("grass", []):
                         to_export.update(v["mesh"] for v in g["varieties"] if v["mesh"].startswith("/Game/"))
+                to_export.update(pp["template"] for pp in LEVELS[p].get("particles", []))
                 for e in LEVELS[p]["actors"]:
                     to_export.add(e["mesh"])
                     to_export.update(m for m in e["materials"] if m and m.startswith("/Game/"))
             except Exception as e:
                 warn("level scan failed for %s: %s" % (p, e))
+        # Particle systems -> their meshes and materials (read from the T3D text).
+        for p in [p for p in to_export if p in by_path and class_name(by_path[p]) == "ParticleSystem"]:
+            try:
+                CASCADE[p] = cascade_metadata(p)
+                for em in CASCADE[p]["emitters"]:
+                    to_export.update(x for x in (em["mesh"], em["material"]) if x and x.startswith("/Game/"))
+            except Exception as e:
+                warn("particle scan failed for %s: %s" % (p, e))
         # Meshes -> their materials -> their textures.
         for p in [p for p in to_export if p in by_path and class_name(by_path[p]) in MESH_TYPES]:
             try:
@@ -1166,6 +1206,9 @@ def main():
             elif cls == "World":
                 entry.update(LEVELS.get(pkg) or level_metadata(pkg))
 
+            elif cls == "ParticleSystem":
+                entry["cascade"] = CASCADE.get(pkg) or cascade_metadata(pkg)
+
             elif cls == "Texture2D":
                 obj = unreal.load_asset(object_path(pkg))
                 trel = pkg[len("/Game/"):] + ".png"
@@ -1174,7 +1217,12 @@ def main():
                 except Exception:
                     # 16-bit / HDR / odd formats: the PNG exporter refuses them, TGA usually works.
                     trel = pkg[len("/Game/"):] + ".tga"
-                    export_plain(obj, os.path.join(out_dir, "tex", trel))
+                    try:
+                        export_plain(obj, os.path.join(out_dir, "tex", trel))
+                    except Exception:
+                        # Float sources (RGBA16F/32F) refuse PNG and TGA; EXR keeps them.
+                        trel = pkg[len("/Game/"):] + ".exr"
+                        export_plain(obj, os.path.join(out_dir, "tex", trel))
                 entry["file"] = "tex/" + trel
                 entry.update(texture_metadata(obj))
 

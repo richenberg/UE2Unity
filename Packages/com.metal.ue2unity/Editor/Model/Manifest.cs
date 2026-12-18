@@ -74,6 +74,7 @@ namespace UE2Unity.Editor.Model
         public List<SceneActor> actors = new();
         public List<SceneLight> lights = new();
         public List<SceneText> texts = new();
+        public List<SceneParticle> particles = new();
         public SceneEnvironment environment;
         public List<SceneLandscape> landscapes = new();
 
@@ -84,7 +85,22 @@ namespace UE2Unity.Editor.Model
         public bool wpo;                                            // World Position Offset connected (wind, sway)
         public List<WorldTexture> worldTextures = new();            // texture params whose UVs come from world position
         public List<string> clothSlots = new();
+
+        // ParticleSystem (Cascade, read from its T3D text)
+        public CascadeSystem cascade;
     }
+
+    /// <summary>Cascade system: emitters with their LOD 0 modules. See Tools~/ue/cascade.py for the layout.</summary>
+    [Serializable] public sealed class CascadeSystem { public List<CascadeEmitter> emitters = new(); public float[] lodDistances; }
+    [Serializable] public sealed class CascadeEmitter { public string name, kind, mesh, material; public bool enabled = true; public List<CascadeModule> modules = new(); }
+    [Serializable] public sealed class CascadeModule { public string type; public bool enabled = true; public List<CascadeDist> dists = new(); public List<CascadeValue> values = new(); }
+    /// <summary>Baked distribution table: op 1 = value/curve, 2/3 = random between min and max (min then max per
+    /// entry); `stride` floats per value; entry i at time timeBias + i / timeScale.</summary>
+    [Serializable] public sealed class CascadeDist { public string name; public int op, stride, count; public float timeScale, timeBias; public float[] values; }
+    [Serializable] public sealed class CascadeValue { public string name, value; }
+
+    /// <summary>Placed Cascade component (raw UE world transform).</summary>
+    [Serializable] public sealed class SceneParticle { public string name, template; public bool autoActivate = true; public float[] pos, rot, scale; }
 
     [Serializable] public sealed class ColorConst { public float[] v; }
 
