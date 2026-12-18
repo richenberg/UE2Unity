@@ -67,6 +67,9 @@ namespace UE2Unity.Editor.Import
             foreach (var path in changedMeshes)
                 if (meshes.Any(a => a.type == "SkeletalMesh" && unityPathOf[a.uePath] == path)) ApplyHumanMapIfNeeded(path, s, report);
 
+            // Plants that blend into the landscape colour need their height (the shader measures from the pivot).
+            MaterialImporter.FitPlantHeights(meshes.Where(a => a.type == "StaticMesh" && unityPathOf.ContainsKey(a.uePath)).Select(a => unityPathOf[a.uePath]), report);
+
             // Pass 2: animations.
             CopyBatch(stagingDir, anims, unityPathOf, state, report, s, rulesChanged, () => progress?.Invoke((float)++done / total, "Animations"));
 

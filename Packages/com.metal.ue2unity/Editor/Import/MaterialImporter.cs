@@ -63,6 +63,7 @@ namespace UE2Unity.Editor.Import
             var slots = new Dictionary<Slot, ManifestAsset>();
             var unclassified = new List<ManifestAsset>();
             ManifestAsset tintMask = null;
+            bool gradientBaked = false;   // colours already in the texture: no tint on top
             foreach (var t in a.textures ?? new List<MatTexture>())
             {
                 if (t.texture == null || !texByPath.TryGetValue(t.texture, out var tex)) continue;
@@ -103,7 +104,14 @@ namespace UE2Unity.Editor.Import
                     mat.SetTexture("_BaseMap", splat);
                     report.Info($"{a.name}: RGB layer map + 3 tiled layers baked into the base color.");
                 }
-                var coded = splat == null && tintMask == null ? BakeChannelCoded(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", bc, a) : null;
+                var gradient = splat == null && tintMask == null ? BakeGradientMap(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", bc, a, texByPath) : null;
+                if (gradient != null)
+                {
+                    mat.SetTexture("_BaseMap", gradient);
+                    gradientBaked = true;
+                    report.Info($"{a.name}: gradient map (two colours by a grey texture, stem colour) baked into the base color.");
+                }
+                var coded = splat == null && tintMask == null && gradient == null ? BakeChannelCoded(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", bc, a) : null;
                 if (coded != null)
                 {
                     mat.SetTexture("_BaseMap", coded);
@@ -113,7 +121,7 @@ namespace UE2Unity.Editor.Import
                 if (mat.GetTexture("_BaseMap") == null) mat.SetTexture("_BaseMap", baked ?? Load(bc));
                 if (baked != null) report.Info($"{a.name}: tint mask baked into the base color.");
             }
-            var tint = PickTint(a, baseParam);
+            var tint = gradientBaked ? null : PickTint(a, baseParam);
             if (tint == null && !slots.ContainsKey(Slot.BaseColor) && a.constColors is { Count: > 0 } && a.constColors[0].v is { Length: >= 3 } cv)
                 mat.SetColor("_BaseColor", new Color(cv[0], cv[1], cv[2]).gamma);   // flat material: color hard-coded in the graph
             if (tint?.value is { Length: >= 3 })
@@ -330,7 +338,41 @@ namespace UE2Unity.Editor.Import
                 mat.SetVector("_CloudSpeed", sp?.value is { Length: >= 2 } ? new Vector4(sp.value[0], sp.value[1], 0, 0) : Vector4.zero);
             }
             if (mat.HasProperty("_TerrainBlend")) mat.SetFloat("_TerrainBlend", vt);
+            // Two-sided cut-out foliage: UE lights the back of leaves and petals (two-sided foliage / subsurface).
+            bool foliage = a.twoSided && (a.blendMode ?? "").ToUpperInvariant().Contains("MASKED");
+            if (mat.HasProperty("_Translucency")) mat.SetFloat("_Translucency", foliage ? 0.6f : 0f);
             report.Info($"{a.name}: stylized shader {name}" + (cloud ? ", world colour noise" : "") + (vt > 0 ? $", landscape colour at the base (gradient {vt:F2})" : "") + ".");
+        }
+
+        /// <summary>
+        /// Contract _TerrainBlendHeight (mesh units): the landscape-colour gradient runs from the pivot (y = 0) to the
+        /// top of the tallest mesh using the material. Without it the shader falls back to the texture's V, which is
+        /// only right for whole grass blades (atlases put petals mid-texture and the whole flower took the ground colour).
+        /// </summary>
+        public static void FitPlantHeights(IEnumerable<string> modelPaths, ImportReport report)
+        {
+            var height = new Dictionary<Material, float>();
+            foreach (var path in modelPaths.Distinct())
+            {
+                var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (go == null) continue;
+                foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var r = mf.GetComponent<MeshRenderer>();
+                    if (r == null || mf.sharedMesh == null) continue;
+                    float top = mf.sharedMesh.bounds.max.y;
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null && m.HasProperty("_TerrainBlendHeight") && m.HasProperty("_TerrainBlend") && m.GetFloat("_TerrainBlend") > 0)
+                            height[m] = Mathf.Max(height.TryGetValue(m, out var h) ? h : 0f, top);
+                }
+            }
+            foreach (var kv in height)
+            {
+                if (kv.Value <= 0) continue;
+                kv.Key.SetFloat("_TerrainBlendHeight", kv.Value);
+                EditorUtility.SetDirty(kv.Key);
+            }
+            if (height.Count > 0) report.Info($"Landscape-colour blend: plant height set on {height.Count} materials.");
         }
 
         /// <summary>UE emissive / luminance -> Unity value under the fixed-exposure mapping (see SceneImporter.FixedExposureEv).</summary>
@@ -715,6 +757,54 @@ namespace UE2Unity.Editor.Import
         /// the weight of a colour parameter ("R Color", "G Color", "B Color"; "R Color Bottom"/"Top" = vertical gradient).
         /// colour = Σ channel × colour (linear), alpha kept for the cutout.
         /// </summary>
+        /// <summary>
+        /// Gradient-map materials (Dreamscape M_Plants_Master and similar stylized packs): a grey "Gradient Map"
+        /// texture picks between "Color Gradient 01" and "02"; where it is white (outside the gradient: leaves,
+        /// stems) and the material has a stem, "Stem Color". The base texture only adds its shading, normalised so
+        /// the average stays the colour of the gradient; its alpha is the cut-out.
+        /// </summary>
+        static Texture2D BakeGradientMap(string stagingDir, string path, ManifestAsset albedo, ManifestAsset a,
+            Dictionary<string, ManifestAsset> texByPath)
+        {
+            bool Switch(string key, bool def)
+            {
+                var sw = a.switches?.FirstOrDefault(x => Has(x.name, key));
+                return sw == null ? def : sw.value;
+            }
+            if (!Switch("usesgradientmap", true)) return null;
+            var gt = a.textures?.FirstOrDefault(t => Has(t.name, "gradientmap") && t.texture != null && texByPath.ContainsKey(t.texture));
+            if (gt == null) return null;
+            MatVector Vec(params string[] keys) => a.vectors?.FirstOrDefault(v => v.value is { Length: >= 3 } && keys.All(k => Has(v.name, k)));
+            var v1 = Vec("gradient", "01") ?? Vec("gradient", "1");
+            var v2 = Vec("gradient", "02") ?? Vec("gradient", "2");
+            if (v1 == null || v2 == null) return null;
+            var stem = Switch("hasstem", false) ? Vec("stem", "color") : null;
+            Color Col(MatVector v) => new Color(v.value[0], v.value[1], v.value[2], 1f);   // linear
+            Color c1 = Col(v1), c2 = Col(v2);
+
+            var grad = ReadSource(stagingDir, texByPath[gt.texture]);
+            var src = ReadSource(stagingDir, albedo);
+            if (grad == null || src == null) { if (grad) UnityEngine.Object.DestroyImmediate(grad); if (src) UnityEngine.Object.DestroyImmediate(src); return null; }
+            int w = src.width, h = src.height;
+            var s = src.GetPixels();
+            // Average shading of the visible part, to normalise the base texture's grey.
+            double sum = 0; int n = 0;
+            foreach (var c in s) if (c.a > 0.5f) { sum += c.r; n++; }
+            float mean = n > 0 ? Mathf.Max((float)(sum / n), 0.05f) : 1f;
+            var px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var m = s[y * w + x];
+                float g = grad.GetPixelBilinear((x + 0.5f) / w, (y + 0.5f) / h).r;
+                var c = stem != null && g > 0.98f ? Col(stem) : Color.Lerp(c1, c2, g);
+                c *= Mathf.Clamp(m.r / mean, 0.3f, 1.6f);
+                px[y * w + x] = new Color(Mathf.LinearToGammaSpace(c.r), Mathf.LinearToGammaSpace(c.g), Mathf.LinearToGammaSpace(c.b), m.a);
+            }
+            UnityEngine.Object.DestroyImmediate(src); UnityEngine.Object.DestroyImmediate(grad);
+            return WriteLinear(path, w, h, px, true, srgb: true);
+        }
+
         static Texture2D BakeChannelCoded(string stagingDir, string path, ManifestAsset albedo, ManifestAsset a)
         {
             MatVector V(string n) => a.vectors?.FirstOrDefault(v => v.value is { Length: >= 3 } && string.Equals(v.name?.Trim(), n, StringComparison.OrdinalIgnoreCase));
