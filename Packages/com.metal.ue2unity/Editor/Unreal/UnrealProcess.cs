@@ -69,14 +69,18 @@ namespace UE2Unity.Editor.Unreal
         /// <paramref name="logFile"/>, written by the script as "LEVEL|message" lines.
         /// The script must call unreal.SystemLibrary.quit_editor() when done.
         /// </summary>
+        /// <param name="keepTicking">The script returns early and works from a Slate tick callback (capture.py).
+        /// It is then started with -ExecCmds="py ...": with -ExecutePythonScript the 5.8 editor quits as soon as
+        /// the script returns.</param>
         public Task<int> RunEditorPythonAsync(string engineRoot, string uproject, string scriptPath,
-            IDictionary<string, string> env, string logFile, CancellationToken ct = default)
+            IDictionary<string, string> env, string logFile, CancellationToken ct = default, bool keepTicking = false)
         {
             var exe = Path.Combine(engineRoot, "Engine", "Binaries", "Win64", "UnrealEditor.exe");
+            var script = scriptPath.Replace('\\', '/');
             var psi = new ProcessStartInfo
             {
                 FileName = exe,
-                Arguments = $"\"{uproject}\" \"-ExecutePythonScript={scriptPath.Replace('\\', '/')}\" " +
+                Arguments = $"\"{uproject}\" " + (keepTicking ? $"\"-ExecCmds=py {script}\" " : $"\"-ExecutePythonScript={script}\" ") +
                             "-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities,GeometryScripting " +
                             "-unattended -nop4 -nosplash -RenderOffscreen -NoSound",
                 UseShellExecute = false,

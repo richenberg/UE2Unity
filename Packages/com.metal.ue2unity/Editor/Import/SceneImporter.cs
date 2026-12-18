@@ -33,6 +33,11 @@ namespace UE2Unity.Editor.Import
 
         public static Vector3 Scale(float[] s) => new Vector3(s[0], s[2], s[1]);
 
+        /// <summary>Inverse of <see cref="Pos"/>: Unity metres -> UE cm.</summary>
+        public static float[] ToUePos(Vector3 u) => new[] { u.x * 100f / SX, u.z * 100f / SY, u.y * 100f };
+        /// <summary>Direction (no scale) Unity -> UE axes.</summary>
+        public static float[] ToUeDir(Vector3 u) => new[] { u.x / SX, u.z / SY, u.y };
+
         /// <summary>Cascade components -> instances of the prefabs ParticleImporter made, under one "Particles" group.</summary>
         static int AddParticles(List<SceneParticle> list, Transform root, Dictionary<string, string> unityPathOf)
         {
