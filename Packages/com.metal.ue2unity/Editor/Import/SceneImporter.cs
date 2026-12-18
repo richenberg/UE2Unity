@@ -236,7 +236,7 @@ namespace UE2Unity.Editor.Import
             var dir = $"{outRoot}/Rendering";
             var path = $"{dir}/{Name}.asset";
             var existing = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset>(path);
-            if (existing != null) return existing;   // user tweaks to it are kept
+            if (existing != null) { SyncFeatures(existing); return existing; }   // user tweaks to it are kept
 
             var src = (UE2UnityPipelineOverride.Original ?? UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline)
                       as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
@@ -274,6 +274,46 @@ namespace UE2Unity.Editor.Import
             AssetDatabase.SaveAssets();
             report.Info($"Created {path} (copy of {src.name}: 4 shadow cascades, 60 m, stronger SSAO), used only by converted levels.");
             return dst;
+        }
+
+        /// <summary>
+        /// Renderer features the project added after the copy was made (height fog, volumetric light, character
+        /// effects) are copied into the converted levels' renderers, so those levels render like the rest of the game.
+        /// Features already there (same type) keep their settings.
+        /// </summary>
+        static void SyncFeatures(UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset dst)
+        {
+            var src = (UE2UnityPipelineOverride.Original ?? UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline)
+                      as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
+            if (src == null || src == dst) return;
+            var srcList = new SerializedObject(src).FindProperty("m_RendererDataList");
+            var dstList = new SerializedObject(dst).FindProperty("m_RendererDataList");
+            for (int i = 0; i < Mathf.Min(srcList.arraySize, dstList.arraySize); i++)
+            {
+                var from = srcList.GetArrayElementAtIndex(i).objectReferenceValue as UnityEngine.Rendering.Universal.ScriptableRendererData;
+                var to = dstList.GetArrayElementAtIndex(i).objectReferenceValue as UnityEngine.Rendering.Universal.ScriptableRendererData;
+                if (from == null || to == null || from == to) continue;
+                var so = new SerializedObject(to);
+                var feats = so.FindProperty("m_RendererFeatures");
+                var map = so.FindProperty("m_RendererFeatureMap");
+                bool changed = false;
+                foreach (var f in from.rendererFeatures)
+                {
+                    if (f == null || to.rendererFeatures.Any(g => g != null && g.GetType() == f.GetType())) continue;
+                    var c = UnityEngine.Object.Instantiate(f);
+                    c.name = f.name;
+                    AssetDatabase.AddObjectToAsset(c, to);
+                    AssetDatabase.TryGetGUIDAndLocalFileIdentifier(c, out string _, out long id);
+                    feats.arraySize++; feats.GetArrayElementAtIndex(feats.arraySize - 1).objectReferenceValue = c;
+                    map.arraySize++; map.GetArrayElementAtIndex(map.arraySize - 1).longValue = id;
+                    changed = true;
+                }
+                if (!changed) continue;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                to.SetDirty();
+                EditorUtility.SetDirty(to);
+            }
+            AssetDatabase.SaveAssets();
         }
 
         const string BasicShapes = "/Engine/BasicShapes/";
