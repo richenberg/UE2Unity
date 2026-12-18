@@ -68,7 +68,7 @@ namespace UE2Unity.Editor.Import
                 if (t.texture == null || !texByPath.TryGetValue(t.texture, out var tex)) continue;
                 // Engine/utility textures (T_White, T_WhiteLinear, FlatNormal...) are neutral inputs scaled by
                 // scalars in the graph; mapping them would make whole materials metallic or glowing white.
-                if (IsUtility(tex)) continue;
+                if (IsUtility(a, tex)) continue;
                 if (Has(t.name, "tintmask", "colormask", "idmask", "colorid")) { tintMask ??= tex; continue; }
                 // Secondary layers (patterns, decals, detail maps, noise, wind, puddles...) must not steal the main slots.
                 if (IsJunk(t.name, tex)) continue;
@@ -221,7 +221,10 @@ namespace UE2Unity.Editor.Import
         /// </summary>
         static void MakeWater(Material mat, ManifestAsset a, ImportReport report)
         {
-            var sc = a.vectors?.FirstOrDefault(v => Has(v.name, "scattering", "watercolor", "shallow", "color"));
+            // In priority order: "Absorption Color" (orange, what the water removes) also contains "color".
+            var sc = new[] { "scattering", "watercolor", "shallow", "color" }
+                .Select(k => a.vectors?.FirstOrDefault(v => Has(v.name, k) && !Has(v.name, "absorption", "emissive")))
+                .FirstOrDefault(v => v != null);
             var c = sc?.value is { Length: >= 3 } ? new Color(sc.value[0], sc.value[1], sc.value[2]).gamma : new Color(0.1f, 0.4f, 0.5f);
             c.a = 0.75f;
             mat.SetTexture("_BaseMap", null);
@@ -408,6 +411,11 @@ namespace UE2Unity.Editor.Import
         // Texture-name-only junk ("Color Map" is a fine parameter name, T_Grass_ColorMapVol1 is a world tint lookup).
         static readonly string[] JunkTexKeys = { "colormap", "_cv" };
 
+        /// <summary>A UV checker ("T_Uvmap") is a utility, unless the graph really feeds it to Base Color (a colour palette,
+        /// Orasot LowPolyForestVol2).</summary>
+        static bool IsUtility(ManifestAsset mat, ManifestAsset tex) =>
+            IsUtility(tex) && !(Has(tex.name, "uvmap") && mat.baseColorTextures?.Contains(tex.uePath) == true);
+
         internal static bool IsUtility(ManifestAsset tex)
         {
             if (tex.uePath != null && tex.uePath.StartsWith("/Engine/")) return true;
@@ -455,7 +463,7 @@ namespace UE2Unity.Editor.Import
             foreach (var t in a.textures ?? new List<MatTexture>())
             {
                 if (t.texture == null || !texByPath.TryGetValue(t.texture, out var tex)) continue;
-                if (IsUtility(tex) || tex.isNormalMap || IsJunk(t.name, tex)) continue;
+                if (IsUtility(a, tex) || tex.isNormalMap || IsJunk(t.name, tex)) continue;
                 if (Has(t.name, "normal", "rough", "metal", "occlusion", "emiss", "height", "opacity", "alpha", "specular", "mask") || HasWord(t.name, "orm", "arm", "rma", "msr", "raoh", "rhao")) continue;
                 var sx = Suffix(tex.name);
                 if (NonColorSuffixes.Contains(sx)) continue;
@@ -466,6 +474,8 @@ namespace UE2Unity.Editor.Import
                 if (tex.srgb) s += 1;
                 s += 2 * Tokens(tex.name).Count(matTokens.Contains);
                 if (string.IsNullOrEmpty(t.name)) s -= 1;
+                // The graph says which textures reach Base Color: one that does not is never the albedo.
+                if (a.baseColorTextures is { Count: > 0 } && !a.baseColorTextures.Contains(t.texture)) s -= 10;
                 if (s > best) { best = s; pick = tex; param = t.name; }
             }
             if (pick == null && (a.blendMode ?? "").ToUpperInvariant().Contains("MASKED"))

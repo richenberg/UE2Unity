@@ -320,6 +320,25 @@ def material_metadata(mat):
     except Exception:
         pass
     md["constColors"] = consts
+    # Textures that really reach Base Color in the graph (through any node or function input), so the importer can
+    # tell the albedo from a texture that is only sampled elsewhere (M_MasterMat: T_Uvmap palette vs unused T_Dirt).
+    bct, seen_nodes = [], set()
+
+    def walk_tex(node, depth):
+        if node is None or depth > 24 or node.get_name() in seen_nodes:
+            return
+        seen_nodes.add(node.get_name())
+        t = _call(node.get_editor_property, "texture") if "Texture" in node.get_class().get_name() else None
+        if t and isinstance(t, unreal.Texture2D) and obj_pkg(t) not in bct:
+            bct.append(obj_pkg(t))
+        for n in _call(MEL.get_inputs_for_material_expression, base, node) or []:
+            walk_tex(n, depth + 1)
+
+    try:
+        walk_tex(MEL.get_material_property_input_node(base, unreal.MaterialProperty.MP_BASE_COLOR), 0)
+    except Exception:
+        pass
+    md["baseColorTextures"] = bct
     md["landscapeLayers"] = landscape_layer_inputs(mat, base, inst)
     md["wpo"] = _call(MEL.get_material_property_input_node, base, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET) is not None
     md["worldTextures"] = world_projected_textures(mat, base, inst)
