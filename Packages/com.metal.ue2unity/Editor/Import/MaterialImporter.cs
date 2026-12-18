@@ -758,10 +758,11 @@ namespace UE2Unity.Editor.Import
         /// colour = Σ channel × colour (linear), alpha kept for the cutout.
         /// </summary>
         /// <summary>
-        /// Gradient-map materials (Dreamscape M_Plants_Master and similar stylized packs): a grey "Gradient Map"
-        /// texture picks between "Color Gradient 01" and "02"; where it is white (outside the gradient: leaves,
-        /// stems) and the material has a stem, "Stem Color". The base texture only adds its shading, normalised so
-        /// the average stays the colour of the gradient; its alpha is the cut-out.
+        /// Plant-master materials (Dreamscape M_Plants_Master and similar stylized packs), as the UE graph does it:
+        /// petal = lerp("Color Gradient 01", "02", Gradient Map) (or "Color Tint" when "Uses Gradient Map?" is off)
+        /// times the grey base texture; stem = "Stem Color" times the base texture; the "Flower Mask" picks petal or
+        /// stem ("Has Stem?"). All textures are sRGB in UE, so they are linearised before the maths. The landscape
+        /// blend at the plant's foot (runtime virtual texture) stays in the shader (_TerrainBlend).
         /// </summary>
         static Texture2D BakeGradientMap(string stagingDir, string path, ManifestAsset albedo, ManifestAsset a,
             Dictionary<string, ManifestAsset> texByPath)
@@ -771,37 +772,48 @@ namespace UE2Unity.Editor.Import
                 var sw = a.switches?.FirstOrDefault(x => Has(x.name, key));
                 return sw == null ? def : sw.value;
             }
-            if (!Switch("usesgradientmap", true)) return null;
-            var gt = a.textures?.FirstOrDefault(t => Has(t.name, "gradientmap") && t.texture != null && texByPath.ContainsKey(t.texture));
-            if (gt == null) return null;
+            ManifestAsset Tex(string key)
+            {
+                var t = a.textures?.FirstOrDefault(x => Has(x.name, key) && x.texture != null && texByPath.ContainsKey(x.texture));
+                return t == null ? null : texByPath[t.texture];
+            }
             MatVector Vec(params string[] keys) => a.vectors?.FirstOrDefault(v => v.value is { Length: >= 3 } && keys.All(k => Has(v.name, k)));
+            Color Col(MatVector v) => new Color(v.value[0], v.value[1], v.value[2], 1f);   // linear
+
+            bool usesGradient = Switch("usesgradientmap", true);
+            var gradTex = usesGradient ? Tex("gradientmap") : null;
             var v1 = Vec("gradient", "01") ?? Vec("gradient", "1");
             var v2 = Vec("gradient", "02") ?? Vec("gradient", "2");
-            if (v1 == null || v2 == null) return null;
-            var stem = Switch("hasstem", false) ? Vec("stem", "color") : null;
-            Color Col(MatVector v) => new Color(v.value[0], v.value[1], v.value[2], 1f);   // linear
-            Color c1 = Col(v1), c2 = Col(v2);
+            var tintV = Vec("color", "tint");
+            var maskTex = Tex("flowermask");
+            var stemV = Switch("hasstem", false) && maskTex != null ? Vec("stem", "color") : null;
+            bool gradient = gradTex != null && v1 != null && v2 != null;
+            // Only this graph's shape: a gradient map, or a flower mask with a stem colour and a tint.
+            if (!gradient && !(stemV != null && tintV != null)) return null;
+            Color c1 = gradient ? Col(v1) : Color.white, c2 = gradient ? Col(v2) : Color.white;
+            Color tint = tintV != null ? Col(tintV) : Color.white;
 
-            var grad = ReadSource(stagingDir, texByPath[gt.texture]);
             var src = ReadSource(stagingDir, albedo);
-            if (grad == null || src == null) { if (grad) UnityEngine.Object.DestroyImmediate(grad); if (src) UnityEngine.Object.DestroyImmediate(src); return null; }
+            var grad = gradient ? ReadSource(stagingDir, gradTex) : null;
+            var mask = stemV != null ? ReadSource(stagingDir, maskTex) : null;
+            void Free() { foreach (var t in new[] { src, grad, mask }) if (t) UnityEngine.Object.DestroyImmediate(t); }
+            if (src == null || (gradient && grad == null) || (stemV != null && mask == null)) { Free(); return null; }
             int w = src.width, h = src.height;
             var s = src.GetPixels();
-            // Average shading of the visible part, to normalise the base texture's grey.
-            double sum = 0; int n = 0;
-            foreach (var c in s) if (c.a > 0.5f) { sum += c.r; n++; }
-            float mean = n > 0 ? Mathf.Max((float)(sum / n), 0.05f) : 1f;
             var px = new Color32[w * h];
             for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
                 var m = s[y * w + x];
-                float g = grad.GetPixelBilinear((x + 0.5f) / w, (y + 0.5f) / h).r;
-                var c = stem != null && g > 0.98f ? Col(stem) : Color.Lerp(c1, c2, g);
-                c *= Mathf.Clamp(m.r / mean, 0.3f, 1.6f);
+                float u = (x + 0.5f) / w, v = (y + 0.5f) / h;
+                float b = Mathf.GammaToLinearSpace(m.r);
+                var petal = gradient ? Color.Lerp(c1, c2, Mathf.GammaToLinearSpace(grad.GetPixelBilinear(u, v).r)) : tint;
+                var c = petal * b;
+                if (stemV != null)
+                    c = Color.Lerp(Col(stemV) * b, c, Mathf.GammaToLinearSpace(mask.GetPixelBilinear(u, v).r));
                 px[y * w + x] = new Color(Mathf.LinearToGammaSpace(c.r), Mathf.LinearToGammaSpace(c.g), Mathf.LinearToGammaSpace(c.b), m.a);
             }
-            UnityEngine.Object.DestroyImmediate(src); UnityEngine.Object.DestroyImmediate(grad);
+            Free();
             return WriteLinear(path, w, h, px, true, srgb: true);
         }
 

@@ -250,6 +250,22 @@ namespace UE2Unity.Editor.Compare
 
         public static void RenderShot(CompareBench b, BenchShot sh, string path)
         {
+            var src = RenderLinear(b, sh);
+            var outTex = new Texture2D(b.width, b.height, TextureFormat.RGB24, false);
+            var dst = new Color32[src.Length];
+            for (int i = 0; i < src.Length; i++)
+            {
+                var c = src[i];   // linear, already tonemapped by the camera's post-processing
+                dst[i] = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b)).gamma;
+            }
+            outTex.SetPixels32(dst);
+            File.WriteAllBytes(path, outTex.EncodeToPNG());
+            Object.DestroyImmediate(outTex);
+        }
+
+        /// <summary>The shot as display-linear pixels (after the scene's post-processing and tonemapping).</summary>
+        public static Color[] RenderLinear(CompareBench b, BenchShot sh)
+        {
             int w = b.width, h = b.height;
             var go = new GameObject("UE2Unity_BenchCam");   // not hidden: URP skips hidden cameras
             var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGBHalf);   // HDR: 8 bits would clip before exposure
@@ -270,23 +286,208 @@ namespace UE2Unity.Editor.Compare
                 RenderTexture.active = rt;
                 tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
                 RenderTexture.active = null;
-                var src = tex.GetPixels();
-                var outTex = new Texture2D(w, h, TextureFormat.RGB24, false);
-                var dst = new Color32[src.Length];
-                for (int i = 0; i < src.Length; i++)
-                {
-                    var c = src[i];   // linear, already tonemapped by the camera's post-processing
-                    dst[i] = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b)).gamma;
-                }
-                outTex.SetPixels32(dst);
-                File.WriteAllBytes(path, outTex.EncodeToPNG());
-                Object.DestroyImmediate(outTex);
+                return tex.GetPixels();
             }
             finally
             {
                 RenderTexture.active = null;
                 Object.DestroyImmediate(go); Object.DestroyImmediate(tex); rt.Release(); Object.DestroyImmediate(rt);
             }
+        }
+
+        // ---------------------------------------------------------------- calibration from the reference
+
+        /// <summary>
+        /// Light units do not carry over (UE lux + auto exposure vs a fixed Unity exposure), so each map gets the
+        /// exposure that makes its shots as bright as the Unreal photos: Color Adjustments > Post Exposure of the
+        /// scene's global volume, a few passes because tonemapping is not linear. Metering like UE's histogram
+        /// (log average without the darkest and brightest 10%). Returns one line per map.
+        /// </summary>
+        public static List<string> CalibrateExposure(CompareBench b, Func<BenchMap, bool> only = null, int passes = 4)
+        {
+            var log = new List<string>();
+            var maps = b.maps.Where(m => m.enabled && m.shots.Count > 0 && (only == null || only(m)) && File.Exists(m.unityScene)).ToList();
+            // Metered up front: opening a scene unloads textures nothing references.
+            var refs = maps.ToDictionary(m => m, m => m.shots.Select(s =>
+            {
+                var t = Load(Path.Combine(UnrealDir(b), FileName(m, s) + ".png"));
+                if (t == null) return (s, lum: -1.0);
+                var lum = Meter(t.GetPixels(), true);
+                Object.DestroyImmediate(t);
+                return (s, lum);
+            }).Where(x => x.lum > 0).ToList());
+            bool asyncWas = ShaderUtil.allowAsyncCompilation;
+            try
+            {
+                ShaderUtil.allowAsyncCompilation = false;
+                foreach (var m in maps)
+                {
+                    if (refs[m].Count == 0) { log.Add($"{m.Name}: sem fotos da Unreal"); continue; }
+                    var scene = EditorSceneManager.OpenScene(m.unityScene, OpenSceneMode.Single);
+                    var vol = Object.FindObjectsByType<UnityEngine.Rendering.Volume>()
+                        .Where(v => v.isGlobal && v.sharedProfile != null).OrderByDescending(v => v.priority).FirstOrDefault();
+                    if (vol == null) { log.Add($"{m.Name}: sem volume global"); continue; }
+                    var prof = vol.sharedProfile;
+                    if (!prof.TryGet<ColorAdjustments>(out var ca)) ca = prof.Add<ColorAdjustments>(true);
+                    ca.postExposure.overrideState = true;
+                    float start = ca.postExposure.value;
+                    for (int pass = 0; pass < passes; pass++)
+                    {
+                        double sum = 0;
+                        for (int i = 0; i < refs[m].Count; i++)
+                            sum += Math.Log(refs[m][i].lum / Math.Max(Meter(RenderLinear(b, refs[m][i].s), false), 1e-4), 2);
+                        float delta = Mathf.Clamp((float)(sum / refs[m].Count), -3f, 3f);
+                        ca.postExposure.value += delta;
+                        if (Mathf.Abs(delta) < 0.05f) break;
+                    }
+                    EditorUtility.SetDirty(prof);
+                    AssetDatabase.SaveAssetIfDirty(prof);
+                    log.Add($"{m.Name}: exposição {start:+0.00;-0.00} -> {ca.postExposure.value:+0.00;-0.00} EV");
+                }
+            }
+            finally
+            {
+                ShaderUtil.allowAsyncCompilation = asyncWas;
+            }
+            foreach (var l in log) Debug.Log("[Bancada] " + l);
+            return log;
+        }
+
+        static readonly string[] SkyTintProps = { "_SkyTint", "_OverallColor", "_SkyColor", "_Tint", "_Color" };
+
+        /// <summary>
+        /// Sky colour and brightness from the reference: the sky pixels (found by a second render with no skybox,
+        /// a magenta background and the volumes off) of the Unity shots are matched to the same pixels of the
+        /// Unreal photos by scaling the skybox's exposure and tint. Run after <see cref="CalibrateExposure"/>.
+        /// </summary>
+        public static List<string> CalibrateSky(CompareBench b, Func<BenchMap, bool> only = null, int passes = 3)
+        {
+            var log = new List<string>();
+            var maps = b.maps.Where(m => m.enabled && m.shots.Count > 0 && (only == null || only(m)) && File.Exists(m.unityScene)).ToList();
+            var refs = maps.ToDictionary(m => m, m => m.shots.Select(s =>
+            {
+                var t = Load(Path.Combine(UnrealDir(b), FileName(m, s) + ".png"));
+                if (t == null) return (s, px: (Color[])null);
+                var px = t.GetPixels();
+                Object.DestroyImmediate(t);
+                return (s, px);
+            }).Where(x => x.px != null && x.px.Length == b.width * b.height).ToList());
+            bool asyncWas = ShaderUtil.allowAsyncCompilation;
+            try
+            {
+                ShaderUtil.allowAsyncCompilation = false;
+                foreach (var m in maps)
+                {
+                    EditorSceneManager.OpenScene(m.unityScene, OpenSceneMode.Single);
+                    var sky = RenderSettings.skybox;
+                    if (sky == null || refs[m].Count == 0) { log.Add($"{m.Name}: sem céu ou sem fotos"); continue; }
+                    var tintProp = SkyTintProps.FirstOrDefault(sky.HasColor);
+                    bool hasExp = sky.HasFloat("_Exposure");
+                    var masks = refs[m].Select(x => SkyMask(b, x.s)).ToList();
+                    string before = Describe(sky, tintProp, hasExp);
+                    for (int pass = 0; pass < passes; pass++)
+                    {
+                        var ue = Vector3.zero; var un = Vector3.zero; int n = 0;
+                        for (int i = 0; i < refs[m].Count; i++)
+                        {
+                            var mask = masks[i];
+                            if (mask.Count(x => x) < mask.Length / 50) continue;   // under 2% sky: nothing to learn
+                            var u = RenderLinear(b, refs[m][i].s);
+                            var r = refs[m][i].px;
+                            for (int p = 0; p < mask.Length; p++)
+                            {
+                                if (!mask[p]) continue;
+                                var c = r[p].linear;
+                                ue += new Vector3(c.r, c.g, c.b);
+                                un += new Vector3(u[p].r, u[p].g, u[p].b);
+                                n++;
+                            }
+                        }
+                        if (n == 0) break;
+                        float L(Vector3 v) => 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z;
+                        float lum = Mathf.Clamp(L(ue) / Mathf.Max(L(un), 1e-4f), 0.25f, 4f);
+                        var chan = new Vector3(ue.x / Mathf.Max(un.x, 1e-4f), ue.y / Mathf.Max(un.y, 1e-4f), ue.z / Mathf.Max(un.z, 1e-4f)) / Mathf.Max(L(ue) / Mathf.Max(L(un), 1e-4f), 1e-4f);
+                        if (hasExp) sky.SetFloat("_Exposure", sky.GetFloat("_Exposure") * lum);
+                        if (tintProp != null)
+                        {
+                            var t = sky.GetColor(tintProp);
+                            // Procedural tint is a scattering weight in 0..1 and reacts strongly: half steps.
+                            var k = hasExp ? new Vector3(Mathf.Sqrt(chan.x), Mathf.Sqrt(chan.y), Mathf.Sqrt(chan.z)) : chan * (hasExp ? 1f : lum);
+                            t = new Color(t.r * Mathf.Clamp(k.x, 0.5f, 2f), t.g * Mathf.Clamp(k.y, 0.5f, 2f), t.b * Mathf.Clamp(k.z, 0.5f, 2f), t.a);
+                            if (tintProp == "_SkyTint") { float mx = Mathf.Max(t.r, t.g, t.b); if (mx > 1) t /= mx; }
+                            sky.SetColor(tintProp, t);
+                        }
+                        if (Mathf.Abs(Mathf.Log(lum, 2)) < 0.07f && Mathf.Abs(chan.x - 1) < 0.05f && Mathf.Abs(chan.z - 1) < 0.05f) break;
+                    }
+                    EditorUtility.SetDirty(sky);
+                    AssetDatabase.SaveAssetIfDirty(sky);
+                    DynamicGI.UpdateEnvironment();
+                    log.Add($"{m.Name}: céu {before} -> {Describe(sky, tintProp, hasExp)}");
+                }
+            }
+            finally { ShaderUtil.allowAsyncCompilation = asyncWas; }
+            foreach (var l in log) Debug.Log("[Bancada] " + l);
+            return log;
+        }
+
+        static string Describe(Material sky, string tintProp, bool hasExp) =>
+            (hasExp ? $"exposição {sky.GetFloat("_Exposure"):0.00} " : "") + (tintProp != null ? $"{tintProp} #{ColorUtility.ToHtmlStringRGB(sky.GetColor(tintProp))}" : "");
+
+        /// <summary>True where the shot sees only sky: render with no skybox over magenta, volumes and fog off.</summary>
+        static bool[] SkyMask(CompareBench b, BenchShot sh)
+        {
+            var sky = RenderSettings.skybox; bool fog = RenderSettings.fog;
+            var vols = Object.FindObjectsByType<UnityEngine.Rendering.Volume>().Select(v => (v, w: v.weight)).ToList();
+            int w = b.width, h = b.height;
+            var go = new GameObject("UE2Unity_BenchSkyMask");
+            var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32);
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+            try
+            {
+                RenderSettings.skybox = null; RenderSettings.fog = false;
+                foreach (var (v, _) in vols) v.weight = 0f;
+                go.transform.SetPositionAndRotation(sh.position, Quaternion.Euler(sh.rotation));
+                var cam = go.AddComponent<Camera>();
+                cam.fieldOfView = Camera.HorizontalToVerticalFieldOfView(b.horizontalFov, (float)w / h);
+                cam.aspect = (float)w / h;
+                cam.nearClipPlane = 0.05f; cam.farClipPlane = b.unityFarClip;
+                cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.magenta;
+                cam.targetTexture = rt;
+                var data = go.AddComponent<UniversalAdditionalCameraData>();
+                data.renderPostProcessing = false;
+                cam.Render();
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                RenderTexture.active = null;
+                var px = tex.GetPixels32();
+                var mask = new bool[px.Length];
+                for (int i = 0; i < px.Length; i++) mask[i] = px[i].r > 240 && px[i].g < 15 && px[i].b > 240;
+                return mask;
+            }
+            finally
+            {
+                RenderSettings.skybox = sky; RenderSettings.fog = fog;
+                foreach (var (v, wt) in vols) v.weight = wt;
+                RenderTexture.active = null;
+                Object.DestroyImmediate(go); Object.DestroyImmediate(tex); rt.Release(); Object.DestroyImmediate(rt);
+            }
+        }
+
+        /// <summary>Log-average luminance without the darkest and brightest 10% (display-linear).</summary>
+        static double Meter(Color[] px, bool srgb)
+        {
+            var lum = new List<float>(px.Length / 4 + 1);
+            for (int i = 0; i < px.Length; i += 4)   // every 4th pixel is plenty
+            {
+                var c = px[i];
+                if (srgb) c = c.linear;
+                lum.Add(0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b);
+            }
+            lum.Sort();
+            int lo = lum.Count / 10, hi = lum.Count * 9 / 10;
+            double s = 0;
+            for (int i = lo; i < hi; i++) s += Math.Log(Math.Max(lum[i], 1e-4));
+            return Math.Exp(s / Math.Max(1, hi - lo));
         }
 
         // ---------------------------------------------------------------- side by side + report
