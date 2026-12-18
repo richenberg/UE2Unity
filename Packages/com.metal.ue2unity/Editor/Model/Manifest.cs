@@ -61,6 +61,7 @@ namespace UE2Unity.Editor.Model
         public List<MatTexture> textures = new();
         public List<MatScalar> scalars = new();
         public List<MatVector> vectors = new();
+        public List<MatSwitch> switches = new();
         public string blendMode;
         public bool twoSided;
         public string parent;
@@ -79,12 +80,17 @@ namespace UE2Unity.Editor.Model
         // Material extras
         public List<ColorConst> constColors = new();
         public List<LandscapeLayerInput> landscapeLayers = new();   // landscape materials: what each paint layer shows
+        public bool wpo;                                            // World Position Offset connected (wind, sway)
+        public List<WorldTexture> worldTextures = new();            // texture params whose UVs come from world position
         public List<string> clothSlots = new();
     }
 
     [Serializable] public sealed class ColorConst { public float[] v; }
 
     /// <summary>One input of a LandscapeLayerBlend node: first colour (linear) and texture found upstream.</summary>
+    /// <summary>A texture parameter sampled with world-position UVs; scale = first scalar on its UV chain (UE units, usually cm).</summary>
+    [Serializable] public sealed class WorldTexture { public string param, scaleParam; public float scale; }
+
     [Serializable] public sealed class LandscapeLayerInput { public string name, texture, param; public float[] color; }
 
     [Serializable]
@@ -102,6 +108,17 @@ namespace UE2Unity.Editor.Model
         public string name, mesh, meshType;
         public List<string> materials = new();   // per-slot overrides, "" = mesh default
         public float[] pos, rot, scale, boundsCenter;
+        public SplineMeshParams spline;          // SplineMeshComponent: bend the mesh along this curve
+    }
+
+    /// <summary>SplineMeshComponent curve in component space (UE cm). Absent when startPos is null.</summary>
+    [Serializable]
+    public sealed class SplineMeshParams
+    {
+        public float[] startPos, startTangent, endPos, endTangent, startScale, endScale, startOffset, endOffset, up;
+        public float startRoll, endRoll, boundaryMin, boundaryMax;
+        public string axis;
+        public bool Present => startPos is { Length: 3 } && endPos is { Length: 3 };
     }
 
     [Serializable]
@@ -111,6 +128,9 @@ namespace UE2Unity.Editor.Model
         public float intensity, range, angle;
         public float[] color, pos, rot, scale;
         public bool atmosphereSun, realTimeCapture;
+        public float shadowDistance = -1e9f;          // Directional: dynamic shadow distance (cm); unset in older manifests
+        public int lowerHemisphere = -1;              // Sky: 1 = lower hemisphere solid colour (UE default), 0 = no, -1 = unknown
+        public float[] lowerHemisphereColor;          // Sky: linear
     }
 
     [Serializable]
@@ -120,6 +140,28 @@ namespace UE2Unity.Editor.Model
         public float[] min, size;
         public int heightRes, weightRes;
         public List<LandscapeLayer> layers = new();
+        public List<LandscapeGrass> grass = new();
+    }
+
+    /// <summary>One input of a LandscapeGrassOutput node: the grass type and the paint layers that feed it.</summary>
+    [Serializable]
+    public sealed class LandscapeGrass
+    {
+        public string name, grassType;
+        public List<string> layers = new();
+        public bool autoSlope;      // an auto-landscape (slope) function sits on the weight: flat ground only
+        public float contrast;      // CheapContrast on the weight (0 = none)
+        public List<GrassVariety> varieties = new();
+    }
+
+    /// <summary>A Landscape Grass Type variety. Density: instances per 10 m x 10 m. Cull distances in cm.</summary>
+    [Serializable]
+    public sealed class GrassVariety
+    {
+        public string mesh;
+        public float density, startCull, endCull;
+        public bool uniform, randomRotation, alignToSurface, castShadow;
+        public float[] scaleX, scaleY, scaleZ;
     }
 
     [Serializable] public sealed class LandscapeLayer { public string name, file; public float coverage; }
@@ -131,6 +173,53 @@ namespace UE2Unity.Editor.Model
         public SceneAtmosphere atmosphere;
         public SceneFog fog;
         public bool volumetricClouds;
+        public ScenePostProcess postProcess;
+        public ExposureDefaults exposureDefaults;
+        public SceneSkySphere skySphere;
+    }
+
+    /// <summary>A BP_Sky_Sphere style mesh sky: its material and the blueprint's colours (see export.py).</summary>
+    [Serializable]
+    public sealed class SceneSkySphere
+    {
+        public string material, baseMaterial;
+        public List<MatTexture> textures = new();
+        public List<MatScalar> scalars = new();
+        public List<MatVector> vectors = new();
+        public SkySphereBp bp;
+        public float[] pos, rot, scale;
+        public bool Present => !string.IsNullOrEmpty(baseMaterial) || !string.IsNullOrEmpty(material);
+    }
+
+    /// <summary>BP_Sky_Sphere variables. Unset numbers are -1e9, unset colours null.</summary>
+    [Serializable]
+    public sealed class SkySphereBp
+    {
+        public float[] zenithColor, horizonColor, cloudColor, overallColor;
+        public float cloudSpeed = -1e9f, cloudOpacity = -1e9f, starsBrightness = -1e9f, sunBrightness = -1e9f,
+                     horizonFalloff = -1e9f, sunHeight = -1e9f, colorsFromSun = -1e9f;
+    }
+
+    /// <summary>Overrides of the level-wide PostProcessVolume. Unset numbers are -1e9, unset vectors null.</summary>
+    [Serializable]
+    public sealed class ScenePostProcess
+    {
+        public bool present;
+        public float priority, exposureBias = -1e9f, exposureMin = -1e9f, exposureMax = -1e9f, iso = -1e9f, shutter = -1e9f, aperture = -1e9f;
+        public float vignette = -1e9f, bloom = -1e9f;
+        public string exposureMethod;
+        public bool physicalCamera;
+        public float[] saturation, contrast, gamma, gain;
+        public static bool Set(float v) => v > -1e8f;
+    }
+
+    /// <summary>Project-wide exposure defaults (r.DefaultFeature.AutoExposure*).</summary>
+    [Serializable]
+    public sealed class ExposureDefaults
+    {
+        public bool present, autoExposure = true, extendedRange = true;
+        public int method;
+        public float bias = 1f;
     }
 
     [Serializable]
@@ -146,6 +235,14 @@ namespace UE2Unity.Editor.Model
     {
         public float density, heightFalloff, startDistance, height;
         public float[] color;
+        // Defaults = UE defaults, so manifests exported before these existed still read right.
+        public float maxOpacity = 1f, cutoffDistance;
+        public float secondDensity, secondFalloff = 0.2f, secondOffset;
+        public float[] directionalColor;
+        public float directionalExponent = 4f, directionalStart = 10000f;
+        public bool volumetric;
+        public float[] volumetricAlbedo;
+        public float volumetricDistance = 6000f, volumetricScattering = 0.2f;
         public bool Present => density > 0;
     }
 
@@ -153,6 +250,7 @@ namespace UE2Unity.Editor.Model
     [Serializable] public sealed class MatTexture { public string name; public string texture; }
     [Serializable] public sealed class MatScalar { public string name; public float value; }
     [Serializable] public sealed class MatVector { public string name; public float[] value; }
+    [Serializable] public sealed class MatSwitch { public string name; public bool value; }
 
     [Serializable] public sealed class AxisInfo { public string name; public float min; public float max; }
     [Serializable] public sealed class BlendSampleInfo { public string anim; public float x; public float y; public float rate = 1f; }

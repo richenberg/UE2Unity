@@ -26,7 +26,7 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
-        public const int ImporterVersion = 14;  // 14: whole-word pack names, probe on the ground. 13: scored base colour/tint, utility textures skipped, landscape layer colours, linear fog
+        public const int ImporterVersion = 17;  // 17: distant-terrain splat baked, UE height fog -> project height fog, UE default bloom. 16: emissive x pi, stylized shader with cloud colour and terrain blend, static switches. 15: cloud cards, planets, sky sphere, landscape grass. 14: whole-word pack names, probe on the ground. 13: scored base colour/tint, utility textures skipped, landscape layer colours, linear fog
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {

@@ -47,13 +47,18 @@ namespace UE2Unity.Editor.Import
                 var scene = wasOpen ? open : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                 try
                 {
-                    int placed = 0, missing = 0, off = 0, cloths = 0;
+                    int placed = 0, missing = 0, off = 0, cloths = 0, splines = 0;
                     float worst = 0;
                     var root = new GameObject(w.name);
                     SceneManager.MoveGameObjectToScene(root, scene);
 
                     foreach (var a in w.actors ?? new List<SceneActor>())
                     {
+                        if (a.mesh != null && a.mesh.StartsWith(BasicShapes))
+                        {
+                            if (BasicShape(a, root.transform, unityPathOf) != null) placed++; else missing++;
+                            continue;
+                        }
                         if (a.mesh == null || !unityPathOf.TryGetValue(a.mesh, out var meshPath)) { missing++; continue; }
                         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(meshPath);
                         if (prefab == null) { missing++; continue; }
@@ -63,6 +68,8 @@ namespace UE2Unity.Editor.Import
                         go.transform.SetPositionAndRotation(Pos(a.pos), Rot(a.rot));
                         go.transform.localScale = Scale(a.scale);
                         ApplyOverrides(go, a, byPath, unityPathOf);
+                        if (a.spline != null && a.spline.Present)
+                            splines += SplineMeshBender.Bend(go, a.spline, dst.Substring(0, dst.Length - 6) + "_SplineMeshes", $"{a.name}_{placed}");
                         if (go.GetComponentInChildren<Cloth>(true) != null) cloths++;
                         placed++;
 
@@ -88,14 +95,31 @@ namespace UE2Unity.Editor.Import
                         TerrainImporter.Build(stagingDir, land, byPath, unityPathOf, dst.Substring(0, dst.Length - 6) + "_" + land.name, root.transform, report);
                     foreach (var l in w.lights ?? new List<SceneLight>()) AddLight(l, root.transform);
                     var env = w.environment;
-                    if (w.lights?.Any(l => l.type == "Sky") == true || env?.atmosphere?.Present == true)
-                        SetSky(dst.Substring(0, dst.Length - 6) + "_Sky.mat", env?.atmosphere);
+                    var fixedEv = FixedExposureEv(env);
+                    var skyPath = dst.Substring(0, dst.Length - 6) + "_Sky.mat";
+                    var fogAtRef = SetFog(env?.fog, w.actors, fixedEv.HasValue);
+                    if (env?.skySphere != null && env.skySphere.Present && env.skySphere.bp?.zenithColor is { Length: >= 3 })
+                    {
+                        SetSkySphere(skyPath, env.skySphere, env.fog, fogAtRef);
+                        report.Info($"{w.name}: sky sphere -> UE2Unity/SkySphere (blueprint colours, panning clouds, fog over the sky).");
+                    }
+                    else if (w.lights?.Any(l => l.type == "Sky") == true || env?.atmosphere?.Present == true)
+                        SetSky(skyPath, env?.atmosphere);
                     if (env?.atmosphere?.Present == true) TintSunByAtmosphere(root.transform, w.lights, env.atmosphere);
-                    SetFog(env?.fog, w.actors);
+                    var skyLight = w.lights?.FirstOrDefault(l => l.type == "Sky");
+                    if (skyLight != null && RenderSettings.skybox != null)
+                        report.Info($"{w.name}: " + ApplySkyAmbient(skyLight, UE2Unity.Editor.Settings.UE2UnitySettings.instance.skyOcclusion));
+                    var sun = w.lights?.FirstOrDefault(l => l.type == "Directional");
+                    var ov = root.GetComponentInChildren<UE2UnityPipelineOverride>();
+                    if (ov != null && sun != null && ScenePostProcess.Set(sun.shadowDistance)) ov.shadowDistance = sun.shadowDistance / 100f;
                     var probe = AddReflectionProbe(root.transform);
+                    if (probe != null) BakeProbeLater(probe, dst.Substring(0, dst.Length - ".unity".Length) + "_Reflection.exr");
                     // Rendering only works once the import has finished, so meter afterwards.
-                    if (pendingProfile != null && pendingProfile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var caPre)) caPre.postExposure.Override(0f);
-                    if (probe != null) { var at = probe.transform.position; var name = w.name; var path = dst; MeterLater(path, at, name, 0, true); }
+                    ApplyGrading(pendingProfile, env?.postProcess);
+                    if (pendingProfile != null && pendingProfile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var caPre)) caPre.postExposure.Override(fixedEv ?? 0f);
+                    ApplyBloom(pendingProfile, env?.postProcess, fixedEv ?? 0f);
+                    if (fixedEv.HasValue) report.Info($"{w.name}: fixed exposure from UE ({fixedEv.Value:+0.0;-0.0} EV), no metering.");
+                    else if (probe != null) { var at = probe.transform.position; var name = w.name; var path = dst; MeterLater(path, at, name, 0, true); }
                     if (prevActive.IsValid() && prevActive != scene && prevActive.isLoaded) SceneManager.SetActiveScene(prevActive);
                     foreach (var tx in w.texts ?? new List<SceneText>()) AddText(tx, root.transform);
 
@@ -108,7 +132,7 @@ namespace UE2Unity.Editor.Import
                         pendingProfile = null;
                     }
                     EditorSceneManager.SaveScene(scene, dst);
-                    report.Info($"{w.name}: {placed} objects, {w.lights?.Count ?? 0} lights" + (cloths > 0 ? $", {cloths} with Cloth" : "") +
+                    report.Info($"{w.name}: {placed} objects, {w.lights?.Count ?? 0} lights" + (cloths > 0 ? $", {cloths} with Cloth" : "") + (splines > 0 ? $", {splines} spline meshes bent" : "") +
                                 (missing > 0 ? $", {missing} meshes missing" : "") +
                                 $". Placement check: worst {worst * 100:F1} cm" + (off > 0 ? $", {off} off by > {ToleranceM * 100:F0} cm" : "") + ".");
                     if (wasOpen || exists(dst)) report.Updated++; else report.Created++;
@@ -252,13 +276,138 @@ namespace UE2Unity.Editor.Import
             return dst;
         }
 
+        const string BasicShapes = "/Engine/BasicShapes/";
+
+        /// <summary>
+        /// UE engine basic shapes (a lake is often a scaled Plane with a water material) as Unity primitives.
+        /// UE's are 1 m across (100 cm); Unity's Plane is 10 m across and its Cylinder 2 m tall.
+        /// </summary>
+        static GameObject BasicShape(SceneActor a, Transform parent, Dictionary<string, string> unityPathOf)
+        {
+            var shape = a.mesh.Substring(BasicShapes.Length).Split('.')[0];
+            PrimitiveType? pt = shape switch
+            {
+                "Plane" => PrimitiveType.Plane, "Cube" => PrimitiveType.Cube, "Sphere" => PrimitiveType.Sphere,
+                "Cylinder" => PrimitiveType.Cylinder, _ => null,
+            };
+            if (pt == null) return null;
+            var go = GameObject.CreatePrimitive(pt.Value);
+            go.name = a.name;
+            go.transform.SetParent(parent, false);
+            go.transform.SetPositionAndRotation(Pos(a.pos), Rot(a.rot));
+            var unit = pt == PrimitiveType.Plane ? new Vector3(0.1f, 1f, 0.1f) : pt == PrimitiveType.Cylinder ? new Vector3(1f, 0.5f, 1f) : Vector3.one;
+            go.transform.localScale = Vector3.Scale(Scale(a.scale), unit);
+            if (pt == PrimitiveType.Plane) Object.DestroyImmediate(go.GetComponent<Collider>());   // water/decor planes: no collision
+            var matPath = a.materials?.FirstOrDefault(m => !string.IsNullOrEmpty(m));
+            if (matPath != null && unityPathOf.TryGetValue(matPath, out var mp))
+            {
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(mp);
+                if (mat != null) go.GetComponent<Renderer>().sharedMaterial = mat;
+            }
+            GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic);
+            return go;
+        }
+
         static UnityEngine.Rendering.VolumeProfile pendingProfile;
+
+        /// <summary>
+        /// Unity post exposure (EV) for a level whose UE exposure is fixed, or null when UE adapts (then it is metered).
+        /// UE: pixel = luminance * 1 / (1.2 * 2^EV100) * 2^bias, and a white diffuse surface under E lux has luminance E/pi.
+        /// URP: pixel = albedo * light intensity, with the UE lux used as-is. So Unity EV = bias - log2(1.2) - EV100 - log2(pi).
+        /// </summary>
+        static float? FixedExposureEv(SceneEnvironment env)
+        {
+            var pp = env?.postProcess;
+            var def = env?.exposureDefaults;
+            bool extended = def == null || !def.present || def.extendedRange;
+            bool Has(float v) => pp != null && pp.present && ScenePostProcess.Set(v);
+            float bias = Has(pp?.exposureBias ?? 0) ? pp.exposureBias : (def != null && def.present ? def.bias : 0f);
+            float? ev100 = null;
+            if (pp != null && pp.present && (pp.exposureMethod ?? "").Contains("MANUAL"))
+            {
+                // Manual: EV100 from the physical camera when applied, else 0 (exposure = bias only).
+                ev100 = pp.physicalCamera && Has(pp.iso) && Has(pp.shutter) && Has(pp.aperture) && pp.iso > 0 && pp.shutter > 0
+                    ? Mathf.Log(pp.aperture * pp.aperture * pp.shutter * 100f / pp.iso, 2)   // shutter is 1/s in UE
+                    : 0f;
+            }
+            else if (Has(pp?.exposureMin ?? 0) && Has(pp?.exposureMax ?? 0) && Mathf.Abs(pp.exposureMax - pp.exposureMin) < 1e-3f)
+                ev100 = extended ? pp.exposureMin : Mathf.Log(Mathf.Max(pp.exposureMin, 1e-4f) * 100f / 12.5f, 2);   // old range: brightness in cd/m2
+            else if (def != null && def.present && !def.autoExposure && !(pp != null && pp.present && (Has(pp.exposureMin) || Has(pp.exposureMax))))
+                ev100 = 0f;   // auto exposure off by default: fixed at EV100 0
+            if (!ev100.HasValue) return null;
+            return Mathf.Clamp(bias - Mathf.Log(1.2f, 2) - ev100.Value - Mathf.Log(Mathf.PI, 2), -10f, 10f);
+        }
+
+        /// <summary>UE colour grading of the level-wide post-process volume -> URP Color Adjustments, Lift Gamma Gain, Vignette.</summary>
+        static void ApplyGrading(UnityEngine.Rendering.VolumeProfile profile, ScenePostProcess pp)
+        {
+            if (profile == null || pp == null || !pp.present) return;
+            if (!profile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var ca)) ca = profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true);
+            float Avg(float[] v) => (v[0] + v[1] + v[2]) / 3f * v[3];   // UE: rgb per channel, w scales all
+            if (pp.saturation is { Length: 4 }) ca.saturation.Override(Mathf.Clamp((Avg(pp.saturation) - 1f) * 100f, -100f, 100f));
+            if (pp.contrast is { Length: 4 }) ca.contrast.Override(Mathf.Clamp(UeFilmicContrast + (Avg(pp.contrast) - 1f) * 100f, -100f, 100f));
+            if (pp.gamma != null || pp.gain != null)
+            {
+                if (!profile.TryGet<UnityEngine.Rendering.Universal.LiftGammaGain>(out var lgg)) lgg = profile.Add<UnityEngine.Rendering.Universal.LiftGammaGain>(true);
+                // URP: rgb = colour of the wheel (1 = neutral), w = offset (-1..1). UE gamma > 1 brightens midtones.
+                Vector4 Wheel(float[] v) { float a = (v[0] + v[1] + v[2]) / 3f; return new Vector4(v[0] / a, v[1] / a, v[2] / a, Mathf.Clamp(a * v[3] - 1f, -1f, 1f)); }
+                if (pp.gamma is { Length: 4 }) lgg.gamma.Override(Wheel(pp.gamma));
+                if (pp.gain is { Length: 4 }) lgg.gain.Override(Wheel(pp.gain));
+            }
+            if (ScenePostProcess.Set(pp.vignette) && pp.vignette > 0f)
+            {
+                if (!profile.TryGet<UnityEngine.Rendering.Universal.Vignette>(out var vg)) vg = profile.Add<UnityEngine.Rendering.Universal.Vignette>(true);
+                vg.intensity.Override(Mathf.Clamp01(pp.vignette * 0.5f));   // UE's vignette is much softer than URP's
+                vg.smoothness.Override(0.5f);
+            }
+        }
+        /// <summary>
+        /// UE blooms by default (intensity 0.675) even when no volume overrides it; that halo is what makes
+        /// emissive props read as glowing. URP applies post exposure after bloom, so the threshold is put in
+        /// scene units: whatever ends up brighter than ~white once exposed blooms.
+        /// </summary>
+        static void ApplyBloom(UnityEngine.Rendering.VolumeProfile profile, ScenePostProcess pp, float ev)
+        {
+            if (profile == null) return;
+            float intensity = pp != null && pp.present && ScenePostProcess.Set(pp.bloom) ? pp.bloom : UeDefaultBloom;
+            if (!profile.TryGet<UnityEngine.Rendering.Universal.Bloom>(out var bl)) bl = profile.Add<UnityEngine.Rendering.Universal.Bloom>(true);
+            bl.active = intensity > 0f;
+            bl.intensity.Override(intensity * BloomScale);
+            bl.threshold.Override(BloomThreshold(ev));
+            bl.scatter.Override(0.7f);
+        }
+        // URP's threshold is in gamma space; BloomWhite = exposed brightness where bloom starts.
+        static float BloomThreshold(float ev) => Mathf.Pow(BloomWhite / Mathf.Pow(2f, ev), 1f / 2.2f);
+        const float UeDefaultBloom = 0.675f, BloomScale = 1f, BloomWhite = 0.5f;
         const float UeFilmicContrast = -28f;
         // UE meters to ~18% grey and then applies its exposure compensation; calibrated against UE.
         const float ExposureBiasEv = 1f;
 
         /// <summary>UE metals reflect the level around them (Lumen / captured sky). Without a probe Unity
         /// reflects the bare skybox, whose dark lower half makes polished armor look black.</summary>
+        /// <summary>Objects bigger than this (m, bounds diagonal) are backdrops: distant mountains, sky planets, cloud cards.</summary>
+        const float GiantObjectSize = 500f;
+
+        /// <summary>Bakes the scene's probe into a cubemap asset once the editor can render (a few ticks after the
+        /// import), assigns it and saves the scene.</summary>
+        static void BakeProbeLater(ReflectionProbe probe, string cubemapPath)
+        {
+            double due = EditorApplication.timeSinceStartup + 1.5;
+            void Tick()
+            {
+                if (EditorApplication.timeSinceStartup < due) return;
+                EditorApplication.update -= Tick;
+                if (probe == null) return;
+                if (!UnityEditor.Lightmapping.BakeReflectionProbe(probe, cubemapPath)) { Debug.LogWarning($"[UE2Unity] reflection probe bake failed: {cubemapPath}"); return; }
+                AssetDatabase.ImportAsset(cubemapPath);
+                probe.customBakedTexture = AssetDatabase.LoadAssetAtPath<Texture>(cubemapPath);
+                var scene = probe.gameObject.scene;
+                EditorSceneManager.MarkSceneDirty(scene);
+                if (scene.IsValid() && !string.IsNullOrEmpty(scene.path)) EditorSceneManager.SaveScene(scene);
+            }
+            EditorApplication.update += Tick;
+        }
+
         static ReflectionProbe AddReflectionProbe(Transform root)
         {
             var rs = root.GetComponentsInChildren<Renderer>();
@@ -267,18 +416,28 @@ namespace UE2Unity.Editor.Import
             foreach (var r in rs.Skip(1)) b.Encapsulate(r.bounds);
             var go = new GameObject("ReflectionProbe");
             go.transform.SetParent(root, false);
-            // About eye height above whatever is under the level's centre (terrain or meshes). The lowest point of
-            // the bounds can lie far below the ground in valley maps, and metering exposure there reads dark.
-            float ground = b.min.y;
+            // Where the playable content is: the median position of the ordinary-sized objects. The centre of the
+            // bounds is useless in maps with backdrop mountains, sky planets or cloud cards kilometres away (it can
+            // land inside a cloud, and metering exposure there sees only fog).
+            var small = rs.Where(r => r.bounds.size.magnitude < GiantObjectSize).Select(r => r.bounds.center).ToList();
+            if (small.Count == 0) small = rs.Select(r => r.bounds.center).ToList();
+            float Median(System.Func<Vector3, float> f) { var v = small.Select(f).OrderBy(x => x).ToList(); return v[v.Count / 2]; }
+            var c = new Vector3(Median(q => q.x), 0f, Median(q => q.z));
+            // About eye height above the topmost ground there (terrain or ordinary meshes; giant backdrops,
+            // cloud cards and triggers don't count).
+            float ground = Median(q => q.y);
             Physics.SyncTransforms();
-            if (Physics.Raycast(new Vector3(b.center.x, b.max.y + 10f, b.center.z), Vector3.down, out var hit, b.size.y + 20f))
-                ground = hit.point.y;
+            var hits = Physics.RaycastAll(new Vector3(c.x, b.max.y + 10f, c.z), Vector3.down, b.size.y + 20f)
+                .Where(h => !h.collider.isTrigger && (h.collider is TerrainCollider || h.collider.bounds.size.magnitude < GiantObjectSize))
+                .OrderBy(h => h.distance).ToList();
+            if (hits.Count > 0) ground = hits[0].point.y;
             else foreach (var t in root.GetComponentsInChildren<Terrain>())
-                ground = Mathf.Max(ground, t.SampleHeight(b.center) + t.transform.position.y);
-            go.transform.position = new Vector3(b.center.x, ground + 1.6f, b.center.z);
+                ground = Mathf.Max(ground, t.SampleHeight(c) + t.transform.position.y);
+            go.transform.position = new Vector3(c.x, ground + 1.6f, c.z);
             var p = go.AddComponent<ReflectionProbe>();
-            p.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
-            p.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
+            // Custom = a cubemap saved next to the scene (baked by BakeProbeLater): works in the editor too; a
+            // realtime "on awake" probe stays black until Play and every smooth surface reflects black.
+            p.mode = UnityEngine.Rendering.ReflectionProbeMode.Custom;
             p.size = b.size + Vector3.one;
             p.center = b.center - go.transform.position;
             p.boxProjection = true;
@@ -390,6 +549,7 @@ namespace UE2Unity.Editor.Import
                 float ev = Mathf.Clamp(Mathf.Log(0.18f / avg, 2) + ExposureBiasEv, -4f, 6f);
                 if (!profile.TryGet<UnityEngine.Rendering.Universal.ColorAdjustments>(out var ca)) ca = profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>(true);
                 ca.postExposure.Override(ev);
+                if (profile.TryGet<UnityEngine.Rendering.Universal.Bloom>(out var bl)) bl.threshold.Override(BloomThreshold(ev));
                 report.Info($"{level}: auto exposure matched (avg luminance {avg:F3} -> {ev:+0.0;-0.0} EV).");
                 return true;
             }
@@ -477,10 +637,79 @@ namespace UE2Unity.Editor.Import
         /// levels whose content sits high above it. Take UE's density where the level's content is (median actor
         /// height + eye height), start at UE's start distance and end where UE's transmittance would drop to ~5%.
         /// </summary>
-        static void SetFog(SceneFog fog, List<SceneActor> actors)
+        /// <summary>
+        /// UE BP_Sky_Sphere (M_Sky_Panning_Clouds2) -> UE2Unity/SkySphere skybox with the blueprint's colours. Emissive
+        /// colours are scaled like every UE luminance under the fixed exposure (x pi). UE's height fog also covers the
+        /// sky sphere, so the skybox gets the fog density at the content's height and the falloff per metre.
+        /// </summary>
+        static void SetSkySphere(string path, SceneSkySphere sky, SceneFog fog, float fogPerMetreAtRef)
+        {
+            var sh = Shader.Find("UE2Unity/SkySphere");
+            if (sh == null) { SetSky(path, null); return; }
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) { mat = new Material(sh); AssetDatabase.CreateAsset(mat, path); }
+            mat.shader = sh;
+            var bp = sky.bp;
+            Color C(float[] v, Color d) => v is { Length: >= 3 } ? new Color(v[0], v[1], v[2]) : d;
+            bool Set(float v) => v > -1e8f;
+            mat.SetColor("_ZenithColor", C(bp.zenithColor, new Color(0.085f, 0.154f, 0.35f)).gamma);
+            mat.SetColor("_HorizonColor", C(bp.horizonColor, new Color(0.94f, 1f, 1f)).gamma);
+            mat.SetColor("_CloudColor", C(bp.cloudColor, new Color(0.717f, 0.782f, 0.885f)).gamma);
+            mat.SetColor("_OverallColor", C(bp.overallColor, Color.white).gamma);
+            if (Set(bp.horizonFalloff)) mat.SetFloat("_HorizonFalloff", bp.horizonFalloff);
+            if (Set(bp.cloudOpacity)) mat.SetFloat("_CloudOpacity", bp.cloudOpacity);
+            if (Set(bp.cloudSpeed)) mat.SetFloat("_CloudSpeed", bp.cloudSpeed);
+            if (Set(bp.sunBrightness)) mat.SetFloat("_SunBrightness", bp.sunBrightness);
+            if (Set(bp.starsBrightness)) mat.SetFloat("_StarsBrightness", bp.starsBrightness);
+            if (Set(bp.sunHeight)) mat.SetFloat("_SunHeight", bp.sunHeight);
+            mat.SetFloat("_EmissiveScale", MaterialImporter.EmissiveToUnity);
+            if (fog != null && fog.Present)
+            {
+                mat.SetColor("_SkyFogColor", RenderSettings.fogColor);
+                mat.SetFloat("_SkyFogDensity", fogPerMetreAtRef);
+                mat.SetFloat("_SkyFogFalloff", Mathf.Max(fog.heightFalloff / 10f, 1e-4f));   // per 1000 cm -> per m
+            }
+            else mat.SetFloat("_SkyFogDensity", 0f);
+            EditorUtility.SetDirty(mat);
+            RenderSettings.skybox = mat;
+            RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Skybox;
+            DynamicGI.UpdateEnvironment();
+        }
+
+        /// <summary>
+        /// If the project has its own height fog (a URP VolumeComponent implementing IUE2UnityHeightFog), add it to the
+        /// level's post-process volume and fill it with UE's ExponentialHeightFog, same maths, in metres.
+        /// UE: density and falloff are per 1000 cm (so /10 per metre), heights and distances in cm.
+        /// </summary>
+        static bool ApplyProjectHeightFog(SceneFog fog, Color colour, bool fixedExposure)
+        {
+            if (pendingProfile == null) return false;
+            var type = TypeCache.GetTypesDerivedFrom<IUE2UnityHeightFog>()
+                .FirstOrDefault(t => typeof(UnityEngine.Rendering.VolumeComponent).IsAssignableFrom(t) && !t.IsAbstract);
+            if (type == null) return false;
+            var comp = pendingProfile.components.FirstOrDefault(x => x != null && x.GetType() == type) ?? pendingProfile.Add(type, true);
+            var dc = fog.directionalColor is { Length: >= 3 } ? new Color(fog.directionalColor[0], fog.directionalColor[1], fog.directionalColor[2]) : Color.black;
+            if (fixedExposure) dc = new Color(dc.r * MaterialImporter.EmissiveToUnity, dc.g * MaterialImporter.EmissiveToUnity, dc.b * MaterialImporter.EmissiveToUnity);
+            ((IUE2UnityHeightFog)comp).ApplyFromUnreal(new UE2UnityHeightFogData
+            {
+                density1 = fog.density / 10f, height1 = fog.height / 100f, falloff1 = fog.heightFalloff / 10f,
+                density2 = fog.secondDensity / 10f, height2 = (fog.height + fog.secondOffset) / 100f, falloff2 = fog.secondFalloff / 10f,
+                color = colour,
+                startDistance = fog.startDistance / 100f,
+                maxOpacity = fog.maxOpacity,
+                cutoffDistance = fog.cutoffDistance / 100f,
+                directionalColor = dc,
+                directionalExponent = fog.directionalExponent,
+                directionalStart = fog.directionalStart / 100f,
+            });
+            return true;
+        }
+
+        /// <returns>The fog density (1/m) at the content's height, for the skybox; 0 without fog.</returns>
+        static float SetFog(SceneFog fog, List<SceneActor> actors, bool fixedExposure)
         {
             RenderSettings.fog = fog != null && fog.Present;
-            if (!RenderSettings.fog) return;
+            if (!RenderSettings.fog) return 0f;
             var zs = actors?.Where(a => a.pos is { Length: >= 3 }).Select(a => a.pos[2]).OrderBy(z => z).ToList();
             float refZ = (zs is { Count: > 0 } ? zs[zs.Count / 2] : 0f) + 170f;
             // UE's fog density is per 1000 world units (cm) at the fog height, i.e. per 10 m; it falls off as
@@ -494,7 +723,86 @@ namespace UE2Unity.Editor.Import
             RenderSettings.fogDensity = perMetre;                    // used if switched to Exponential by hand
             var c = fog.color is { Length: 3 } && fog.color.Max() > 0 ? new Color(fog.color[0], fog.color[1], fog.color[2]) : new Color(0.45f, 0.64f, 1f);
             float m = Mathf.Max(c.r, c.g, c.b);
-            RenderSettings.fogColor = (m > 1 ? c / m : c).gamma;   // UE colours are linear
+            // Fixed exposure: the inscattering colour is a luminance and gets the same x pi as every UE emissive,
+            // so it lands at UE's brightness after the post exposure. Metered levels rescale it later.
+            RenderSettings.fogColor = fixedExposure ? new Color(c.r * MaterialImporter.EmissiveToUnity, c.g * MaterialImporter.EmissiveToUnity, c.b * MaterialImporter.EmissiveToUnity).gamma : (m > 1 ? c / m : c).gamma;   // UE colours are linear
+            if (ApplyProjectHeightFog(fog, fixedExposure ? new Color(c.r * MaterialImporter.EmissiveToUnity, c.g * MaterialImporter.EmissiveToUnity, c.b * MaterialImporter.EmissiveToUnity) : (m > 1 ? c / m : c), fixedExposure))
+                RenderSettings.fog = false;   // the project's height fog replaces Unity's distance fog
+            return perMetre;
+        }
+
+        /// <summary>
+        /// UE SkyLight -> Unity Trilight ambient. Unity derives the ambient from the bare skybox (both hemispheres, no
+        /// tint); UE's SkyLight shows the sky's upper hemisphere only ("lower hemisphere is solid colour", black by
+        /// default), tinted by its light colour, times its intensity, and is then occluded by the level (scene capture,
+        /// Lumen / DFAO), which Unity cannot do: <paramref name="occlusion"/> stands for that. The skybox irradiance is
+        /// read from Unity's own probe, the lower hemisphere's share removed, and the three Trilight colours solved so
+        /// that Unity's probe gives the target irradiance up, sideways and down.
+        /// </summary>
+        public static string ApplySkyAmbient(SceneLight sky, float occlusion)
+        {
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
+            RenderSettings.ambientIntensity = 1f;
+            DynamicGI.UpdateEnvironment();
+            var dirs = new[] { Vector3.up, Vector3.right, Vector3.left, Vector3.forward, Vector3.back, Vector3.down };
+            var ev = new Color[dirs.Length];
+            RenderSettings.ambientProbe.Evaluate(dirs, ev);
+            Color up = ev[0], side = (ev[1] + ev[2] + ev[3] + ev[4]) * 0.25f, down = ev[5];
+
+            bool lowerSolid = sky.lowerHemisphere != 0;   // UE default: on
+            Color lower = lowerSolid && sky.lowerHemisphereColor is { Length: >= 3 } ? new Color(sky.lowerHemisphereColor[0], sky.lowerHemisphereColor[1], sky.lowerHemisphereColor[2]) : Color.black;
+            Color tUp = up, tSide = side, tDown = down;
+            if (lowerSolid)
+            {
+                // Sideways normals see half of each hemisphere; the upper half's share follows up vs down.
+                Color share = new Color(up.r / Mathf.Max(up.r + down.r, 1e-4f), up.g / Mathf.Max(up.g + down.g, 1e-4f), up.b / Mathf.Max(up.b + down.b, 1e-4f));
+                tSide = side * share + lower * 0.5f;
+                tDown = lower;
+            }
+            var tint = sky.color is { Length: >= 3 } ? new Color(sky.color[0], sky.color[1], sky.color[2]).linear : Color.white;   // UE FColor = sRGB
+            float k = Mathf.Max(sky.intensity, 0f) * occlusion;
+            tUp *= tint * k; tSide *= tint * k; tDown *= tint * k;
+
+            // Unity's Trilight -> SH response, measured per basis colour (linear in each channel).
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            var m = new float[3, 3];
+            for (int b = 0; b < 3; b++)
+            {
+                RenderSettings.ambientSkyColor = b == 0 ? Color.white : Color.black;
+                RenderSettings.ambientEquatorColor = b == 1 ? Color.white : Color.black;
+                RenderSettings.ambientGroundColor = b == 2 ? Color.white : Color.black;
+                var r = new Color[3];
+                RenderSettings.ambientProbe.Evaluate(new[] { Vector3.up, Vector3.right, Vector3.down }, r);
+                m[0, b] = r[0].r; m[1, b] = r[1].r; m[2, b] = r[2].r;
+            }
+            Color sk = default, eq = default, gr = default;
+            for (int ch = 0; ch < 3; ch++)
+            {
+                var x = Solve3(m, tUp[ch], tSide[ch], tDown[ch]);
+                sk[ch] = Mathf.Max(0, x[0]); eq[ch] = Mathf.Max(0, x[1]); gr[ch] = Mathf.Max(0, x[2]);
+            }
+            sk.a = eq.a = gr.a = 1;
+            RenderSettings.ambientSkyColor = sk.gamma;   // colours are stored gamma-encoded
+            RenderSettings.ambientEquatorColor = eq.gamma;
+            RenderSettings.ambientGroundColor = gr.gamma;
+            return $"sky light -> trilight ambient (up {tUp.grayscale:F2}, side {tSide.grayscale:F2}, down {tDown.grayscale:F2}; " +
+                   $"intensity {sky.intensity:F2}, sky occlusion {occlusion:F2}{(lowerSolid ? ", lower hemisphere solid" : "")}).";
+        }
+
+        static float[] Solve3(float[,] a, float b0, float b1, float b2)
+        {
+            float Det(float[,] q) => q[0, 0] * (q[1, 1] * q[2, 2] - q[1, 2] * q[2, 1]) - q[0, 1] * (q[1, 0] * q[2, 2] - q[1, 2] * q[2, 0]) + q[0, 2] * (q[1, 0] * q[2, 1] - q[1, 1] * q[2, 0]);
+            float d = Det(a);
+            if (Mathf.Abs(d) < 1e-8f) return new[] { b0, b1, b2 };
+            var bb = new[] { b0, b1, b2 };
+            var x = new float[3];
+            for (int c = 0; c < 3; c++)
+            {
+                var q = (float[,])a.Clone();
+                for (int r = 0; r < 3; r++) q[r, c] = bb[r];
+                x[c] = Det(q) / d;
+            }
+            return x;
         }
 
         static void AddLight(SceneLight l, Transform parent)

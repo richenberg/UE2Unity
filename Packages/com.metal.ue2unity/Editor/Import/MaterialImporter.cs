@@ -97,6 +97,18 @@ namespace UE2Unity.Editor.Import
                     report.Info($"{a.name}: tint mask -> UE2Unity/TintMask shader (colors editable).");
                     tintMask = null;
                 }
+                var splat = BakeSplat(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", a, texByPath);
+                if (splat != null)
+                {
+                    mat.SetTexture("_BaseMap", splat);
+                    report.Info($"{a.name}: RGB layer map + 3 tiled layers baked into the base color.");
+                }
+                var coded = splat == null && tintMask == null ? BakeChannelCoded(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", bc, a) : null;
+                if (coded != null)
+                {
+                    mat.SetTexture("_BaseMap", coded);
+                    report.Info($"{a.name}: channel-coded colour map (R/G/B -> colour parameters) baked into the base color.");
+                }
                 var baked = tintMask != null ? BakeTint(stagingDir, dst.Substring(0, dst.Length - 4) + "_BaseColor.png", bc, tintMask, a) : null;
                 if (mat.GetTexture("_BaseMap") == null) mat.SetTexture("_BaseMap", baked ?? Load(bc));
                 if (baked != null) report.Info($"{a.name}: tint mask baked into the base color.");
@@ -159,7 +171,9 @@ namespace UE2Unity.Editor.Import
             if (slots.TryGetValue(Slot.Emissive, out var em) && emIntensity > 0f)
             {
                 mat.SetTexture("_EmissionMap", Load(em));
-                mat.SetColor("_EmissionColor", (emColor?.value is { Length: >= 3 } ? new Color(emColor.value[0], emColor.value[1], emColor.value[2]) : Color.white) * emIntensity);
+                // UE emissive is a luminance: x pi like every UE emissive (see EmissiveToUnity); UE vectors are linear.
+                var ec = (emColor?.value is { Length: >= 3 } ? new Color(emColor.value[0], emColor.value[1], emColor.value[2]) : Color.white) * emIntensity * EmissiveToUnity;
+                mat.SetColor("_EmissionColor", ec.gamma);
                 mat.EnableKeyword("_EMISSION");
                 mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
             }
@@ -184,8 +198,17 @@ namespace UE2Unity.Editor.Import
                 mat.SetOverrideTag("RenderType", "Transparent");
                 mat.renderQueue = (int)RenderQueue.Transparent;
             }
-            if (Has(a.name, "water") || Has(a.parent, "water")) MakeWater(mat, a, report);
+            Texture2D LoadPath(string uePath) =>
+                uePath != null && unityPathOf.TryGetValue(uePath, out var p) ? AssetDatabase.LoadAssetAtPath<Texture2D>(p) : null;
+            if (Has(a.name, "water") || Has(a.parent, "water"))
+            {
+                if (MakeWaterShader(mat, a, LoadPath, report)) return;
+                MakeWater(mat, a, report);
+            }
+            if (Has(a.parent, "cloudcard") || Has(a.name, "cloudcard")) { MakeCloudCard(mat, a, texByPath, LoadPath, report); return; }
+            if (Has(a.parent, "/mplanet") || Has(a.name, "miplanet")) { MakePlanet(mat, a, LoadPath, report); return; }
             if (a.twoSided) mat.SetFloat("_Cull", 0f);
+            ApplyStylized(mat, a, LoadPath, report);
 
             if (slots.Count == 0 && (a.textures?.Count ?? 0) > 0)
                 report.Info($"{a.name}: no texture matched a known slot — check the material by hand.");
@@ -218,6 +241,153 @@ namespace UE2Unity.Editor.Import
             mat.SetOverrideTag("RenderType", "Transparent");
             mat.renderQueue = (int)RenderQueue.Transparent;
             report.Info($"{a.name}: water material approximated (transparent, scattering colour, normal map).");
+        }
+
+        /// <summary>
+        /// Water with a shallow and a deep colour (Dreamscape M_Water_Base and similar) -> UE2Unity/Water: depth colour,
+        /// shore-to-deep opacity, two panning wave normals, PBR reflections. UE lengths are in cm.
+        /// </summary>
+        static bool MakeWaterShader(Material mat, ManifestAsset a, Func<string, Texture2D> load, ImportReport report)
+        {
+            var sh = Shader.Find("UE2Unity/Water");
+            MatVector Vec(params string[] names) => a.vectors?.FirstOrDefault(v => v.value is { Length: >= 3 } && names.Any(n => string.Equals(v.name, n, StringComparison.OrdinalIgnoreCase)));
+            var shallow = Vec("water_color", "Water Color", "Shallow Color", "Shallow Water Color");
+            var deep = Vec("water_color_deep", "Water Color Deep", "Deep Color", "Deep Water Color");
+            if (sh == null || shallow == null || deep == null) return false;
+            float Num(float def, params string[] names) => a.scalars?.FirstOrDefault(s => names.Any(n => string.Equals(s.name, n, StringComparison.OrdinalIgnoreCase)))?.value ?? def;
+            string TexPath(params string[] names) => a.textures?.FirstOrDefault(t => names.Any(n => string.Equals(t.name, n, StringComparison.OrdinalIgnoreCase)))?.texture;
+
+            mat.shader = sh;
+            mat.SetColor("_ShallowColor", new Color(shallow.value[0], shallow.value[1], shallow.value[2]).gamma);   // UE vectors are linear
+            mat.SetColor("_DeepColor", new Color(deep.value[0], deep.value[1], deep.value[2]).gamma);
+            mat.SetFloat("_DeepDistance", Num(400f, "water_fade_distance") / 100f);
+            mat.SetFloat("_ShoreDistance", Num(20f, "shore_fade_distance") / 100f);
+            mat.SetFloat("_OpacityShore", Num(0.05f, "opacity_shore"));
+            mat.SetFloat("_OpacityMid", Num(0.7f, "opacity_mid"));
+            mat.SetFloat("_OpacityDeep", Mathf.Clamp01(Num(1f, "opacity_depth")));
+            mat.SetTexture("_WaveMap1", load(TexPath("wave_large_normal", "Large Wave Normal")));
+            mat.SetTexture("_WaveMap2", load(TexPath("wave_small_normal", "Small Wave Normal")));
+            mat.SetFloat("_WaveScale1", Num(4f, "wave_big_scale"));
+            mat.SetFloat("_WaveScale2", Num(2f, "wave_small_scale"));
+            mat.SetFloat("_WaveSpeed1", Num(0.013f, "wave_big_speed"));
+            mat.SetFloat("_WaveSpeed2", Num(0.013f, "wave_small_speed"));
+            var wi = Vec("wave_normal_intensity");
+            mat.SetFloat("_WaveStrength", wi != null ? (wi.value[0] + wi.value[1]) * 0.5f : 0.2f);
+            mat.SetFloat("_Metallic", Mathf.Clamp01(Num(0.6f, "metallic")));
+            mat.SetFloat("_Smoothness", 1f - Mathf.Clamp01(Num(0.15f, "roughness")));
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            report.Info($"{a.name}: water -> UE2Unity/Water (shallow/deep colour by depth, shore opacity, waves, reflections).");
+            return true;
+        }
+
+        static bool Switch(ManifestAsset a, bool def, params string[] keys)
+        {
+            var v = a.switches?.FirstOrDefault(x => Has(x.name, keys));
+            return v != null ? v.value : def;
+        }
+
+        /// <summary>
+        /// Optional project shader (Settings: stylizedShader) for what URP Lit cannot show: wind (World Position Offset),
+        /// world-projected textures, a second colour mixed in by a world-space noise texture ("Cloud Color" / "Cloud
+        /// Texture", Dreamscape grass and wheat), and the blend of a plant's base into the landscape colour (UE runtime
+        /// virtual texture: "VT Gradient" / "Virtual Texture Coverage", the exponent of a bottom-up gradient).
+        /// Contract (docs/05-pipeline-materiais.md): _CloudMap, _CloudColor, _CloudAmount, _CloudScale (m), _CloudSpeed (xz),
+        /// _TerrainBlend; the landscape colour comes from the UE2Unity TerrainColor component's globals.
+        /// </summary>
+        static void ApplyStylized(Material mat, ManifestAsset a, Func<string, Texture2D> load, ImportReport report)
+        {
+            var name = UE2Unity.Editor.Settings.UE2UnitySettings.instance.stylizedShader;
+            if (string.IsNullOrEmpty(name) || mat.shader == null || mat.shader.name != "Universal Render Pipeline/Lit") return;
+            if (mat.GetFloat("_Surface") > 0.5f) return;   // transparent: water, glass
+            var sh = Shader.Find(name);
+            if (sh == null) { report.Info($"Stylized shader '{name}' not found; {a.name} stays URP Lit."); return; }
+
+            var cloudTex = a.textures?.FirstOrDefault(t => Has(t.name, "cloudtexture"));
+            var cloudCol = a.vectors?.FirstOrDefault(v => Has(v.name, "cloudcolor"));
+            bool cloud = cloudTex != null && cloudCol?.value is { Length: >= 3 };
+            // Grass master: switch on by default; plants master: off by default (switches come from newer manifests).
+            float vt = 0f;
+            var vtGrad = a.scalars?.FirstOrDefault(x => Has(x.name, "vtgradient"));
+            var vtCov = a.scalars?.FirstOrDefault(x => Has(x.name, "virtualtexturecoverage"));
+            if (vtGrad != null && Switch(a, true, "virtualtextureenabled")) vt = vtGrad.value;
+            else if (vtCov != null && Switch(a, false, "virtualtexturingblend")) vt = vtCov.value;
+            if (!(a.wpo || (a.worldTextures?.Count ?? 0) > 0 || cloud || vt > 0)) return;
+
+            var emMap = mat.GetTexture("_EmissionMap");
+            var emCol = mat.IsKeywordEnabled("_EMISSION") ? mat.GetColor("_EmissionColor") : Color.black;
+            mat.shader = sh;   // same-named properties (_BaseMap, _BaseColor, _BumpMap, _Cutoff, _AlphaClip, _Cull) carry over
+            if (mat.HasProperty("_EmissionMap")) { mat.SetTexture("_EmissionMap", emMap); mat.SetColor("_EmissionColor", emCol); }
+            if (cloud && mat.HasProperty("_CloudMap"))
+            {
+                mat.SetTexture("_CloudMap", load(cloudTex.texture));
+                mat.SetColor("_CloudColor", new Color(cloudCol.value[0], cloudCol.value[1], cloudCol.value[2]).gamma);
+                mat.SetFloat("_CloudAmount", 1f);
+                mat.SetFloat("_CloudScale", Mathf.Max(Scalar(a, 2000f, "wavescale"), 1f) / 100f);   // cm -> m
+                var sp = a.vectors?.FirstOrDefault(v => Has(v.name, "wavespeed"));
+                mat.SetVector("_CloudSpeed", sp?.value is { Length: >= 2 } ? new Vector4(sp.value[0], sp.value[1], 0, 0) : Vector4.zero);
+            }
+            if (mat.HasProperty("_TerrainBlend")) mat.SetFloat("_TerrainBlend", vt);
+            report.Info($"{a.name}: stylized shader {name}" + (cloud ? ", world colour noise" : "") + (vt > 0 ? $", landscape colour at the base (gradient {vt:F2})" : "") + ".");
+        }
+
+        /// <summary>UE emissive / luminance -> Unity value under the fixed-exposure mapping (see SceneImporter.FixedExposureEv).</summary>
+        public const float EmissiveToUnity = Mathf.PI;
+
+        static Color Lin(MatVector v, Color fallback) =>
+            v?.value is { Length: >= 3 } ? new Color(v.value[0], v.value[1], v.value[2], v.value.Length > 3 ? v.value[3] : 1f) : fallback;
+
+        /// <summary>
+        /// Stylized cloud cards (Dreamscape M_CloudCard): translucent two-sided card, colour and opacity from one
+        /// gradient texture, UV offset + panning-normal distortion, depth fade. UE2Unity/CloudCard reproduces the graph.
+        /// </summary>
+        static void MakeCloudCard(Material mat, ManifestAsset a, Dictionary<string, ManifestAsset> texByPath, Func<string, Texture2D> load, ImportReport report)
+        {
+            var sh = Shader.Find("UE2Unity/CloudCard");
+            if (sh == null) { report.Error($"{a.name}: shader UE2Unity/CloudCard not found."); return; }
+            mat.shader = sh;
+            ManifestAsset Tex(MatTexture t) => t?.texture != null && texByPath.TryGetValue(t.texture, out var x) ? x : null;
+            var texs = (a.textures ?? new List<MatTexture>()).Where(t => Tex(t) != null).ToList();
+            var normal = texs.FirstOrDefault(t => Tex(t).isNormalMap || Has(Tex(t).name, "_n"));
+            var main = texs.FirstOrDefault(t => t != normal);
+            mat.SetTexture("_BaseMap", load(main?.texture));
+            mat.SetTexture("_DistortMap", load(normal?.texture));
+            mat.SetColor("_BaseColor", Lin(a.vectors?.FirstOrDefault(v => Has(v.name, "color")), Color.white).gamma);
+            var uvp = a.vectors?.FirstOrDefault(v => Has(v.name, "uvposition"));
+            mat.SetVector("_UVPosition", uvp?.value is { Length: >= 2 } ? new Vector4(uvp.value[0], uvp.value[1], 0, 0) : Vector4.zero);
+            mat.SetFloat("_DistortTiling", Scalar(a, 1f, "distortionlocation"));
+            mat.SetFloat("_DistortSpeed", Scalar(a, 0.01f, "distortionspeed"));
+            mat.SetFloat("_DistortIntensity", Scalar(a, 0.1f, "distortintensity"));
+            mat.SetFloat("_AlphaDensity", Scalar(a, 1f, "alphadensity"));
+            mat.SetFloat("_DepthFade", Mathf.Max(0.01f, Scalar(a, 0f, "depthfade") / 100f));   // cm -> m
+            mat.SetFloat("_Cull", a.twoSided ? 0f : 2f);
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            report.Info($"{a.name}: cloud card -> UE2Unity/CloudCard (gradient texture, distortion, depth fade).");
+        }
+
+        /// <summary>Stylized sky planets (Dreamscape M_Planet): unlit translucent, panning surface and clouds, rim glow.</summary>
+        static void MakePlanet(Material mat, ManifestAsset a, Func<string, Texture2D> load, ImportReport report)
+        {
+            var sh = Shader.Find("UE2Unity/Planet");
+            if (sh == null) { report.Error($"{a.name}: shader UE2Unity/Planet not found."); return; }
+            mat.shader = sh;
+            mat.SetTexture("_PlanetTex", load(a.textures?.FirstOrDefault(t => Has(t.name, "planettexture", "surface"))?.texture));
+            mat.SetTexture("_CloudTex", load(a.textures?.FirstOrDefault(t => Has(t.name, "cloud"))?.texture));
+            mat.SetColor("_PlanetColor", Lin(a.vectors?.FirstOrDefault(v => Has(v.name, "planetcolor")), Color.white).gamma);
+            mat.SetColor("_CloudColor", Lin(a.vectors?.FirstOrDefault(v => Has(v.name, "cloudcolor")), Color.white).gamma);
+            mat.SetColor("_EdgeColor", Lin(a.vectors?.FirstOrDefault(v => Has(v.name, "edgecolor")), Color.white).gamma);
+            mat.SetFloat("_CloudVisibility", Scalar(a, 1f, "cloudvisibility"));
+            mat.SetFloat("_PlanetSpeed", Scalar(a, -0.02f, "planetspeed"));
+            mat.SetFloat("_CloudSpeed", Scalar(a, 0.002f, "cloudspeed"));
+            mat.SetFloat("_Strength", Scalar(a, 200f, "strenght", "strength"));
+            mat.SetFloat("_EdgeExponent", Scalar(a, 3f, "edgestrenght", "edgestrength"));
+            mat.SetFloat("_GlowAmount", Scalar(a, 1.5f, "glowamount"));
+            // UE: lit = dot(1 - LightDirection, N) in UE space; the shader gets that vector in Unity axes.
+            var ld = a.vectors?.FirstOrDefault(v => Has(v.name, "lightdirection"));
+            var l = ld?.value is { Length: >= 3 } ? new Vector3(1 - ld.value[0], 1 - ld.value[1], 1 - ld.value[2]) : Vector3.up;
+            mat.SetVector("_LightDir", new Vector4(l.x, l.z, -l.y, 0));
+            mat.SetFloat("_EmissiveScale", EmissiveToUnity);
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            report.Info($"{a.name}: planet -> UE2Unity/Planet (panning surface and clouds, rim glow).");
         }
 
         static bool Has(string s, params string[] keys)
@@ -483,6 +653,85 @@ namespace UE2Unity.Editor.Import
                 px[y * w + x] = new Color32((byte)(s.r * tint.r), (byte)(s.g * tint.g), (byte)(s.b * tint.b), s.a);
             }
             UnityEngine.Object.DestroyImmediate(d); UnityEngine.Object.DestroyImmediate(mk);
+            return WriteLinear(path, w, h, px, true, srgb: true);
+        }
+
+        /// <summary>
+        /// Distant-terrain splat (Dreamscape M_DistantTerrains): an "RGB Map" over the mesh UVs picks between three layer
+        /// textures tiled by "Tiling": base = lerp(lerp(Layer 03, Layer 01, contrast(R)), Layer 02, contrast(G)), with
+        /// UE's CheapContrast. Baked once (blended in linear) since the stylized shader has a single base map.
+        /// </summary>
+        static Texture2D BakeSplat(string stagingDir, string path, ManifestAsset a, Dictionary<string, ManifestAsset> texByPath)
+        {
+            ManifestAsset Tex(string n)
+            {
+                var t = a.textures?.FirstOrDefault(x => string.Equals(x.name, n, StringComparison.OrdinalIgnoreCase));
+                return t != null && texByPath.TryGetValue(t.texture, out var m) ? m : null;
+            }
+            float Num(string n, float def) => a.scalars?.FirstOrDefault(x => string.Equals(x.name, n, StringComparison.OrdinalIgnoreCase))?.value ?? def;
+            var mapA = Tex("RGB Map"); var l1A = Tex("Layer 01"); var l2A = Tex("Layer 02"); var l3A = Tex("Layer 03");
+            if (mapA == null || l1A == null || l2A == null || l3A == null) return null;
+            var map = ReadSource(stagingDir, mapA); var l1 = ReadSource(stagingDir, l1A); var l2 = ReadSource(stagingDir, l2A); var l3 = ReadSource(stagingDir, l3A);
+            try
+            {
+                if (map == null || l1 == null || l2 == null || l3 == null) return null;
+                foreach (var t in new[] { map, l1, l2, l3 }) { t.wrapMode = TextureWrapMode.Repeat; t.filterMode = FilterMode.Bilinear; }
+                float tiling = Num("Tiling", 1f), c1 = Num("Layer 01 Contrast", 1f), c2 = Num("Layer 02 Contrast", 1f);
+                // Enough texels per layer tile to keep some detail at a distance.
+                int size = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.CeilToInt(tiling * 128)), 1024, 4096);
+                float Contrast(float x, float c) => Mathf.Clamp01(Mathf.Lerp(-c, 1f + c, x));
+                Color Lin(Color c) => new Color(Mathf.GammaToLinearSpace(c.r), Mathf.GammaToLinearSpace(c.g), Mathf.GammaToLinearSpace(c.b), 1f);
+                var px = new Color32[size * size];
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size, v = (y + 0.5f) / size;
+                    var m = map.GetPixelBilinear(u, v);
+                    float tu = u * tiling, tv = v * tiling;
+                    var c = Color.Lerp(Lin(l3.GetPixelBilinear(tu, tv)), Lin(l1.GetPixelBilinear(tu, tv)), Contrast(m.r, c1));
+                    c = Color.Lerp(c, Lin(l2.GetPixelBilinear(tu, tv)), Contrast(m.g, c2));
+                    px[y * size + x] = new Color(Mathf.LinearToGammaSpace(c.r), Mathf.LinearToGammaSpace(c.g), Mathf.LinearToGammaSpace(c.b), 1f);
+                }
+                return WriteLinear(path, size, size, px, false, srgb: true);
+            }
+            finally
+            {
+                foreach (var t in new[] { map, l1, l2, l3 }) if (t != null) UnityEngine.Object.DestroyImmediate(t);
+            }
+        }
+
+        /// <summary>
+        /// Channel-coded colour maps (Dreamscape billboards and similar): the texture is not an albedo; each channel is
+        /// the weight of a colour parameter ("R Color", "G Color", "B Color"; "R Color Bottom"/"Top" = vertical gradient).
+        /// colour = Σ channel × colour (linear), alpha kept for the cutout.
+        /// </summary>
+        static Texture2D BakeChannelCoded(string stagingDir, string path, ManifestAsset albedo, ManifestAsset a)
+        {
+            MatVector V(string n) => a.vectors?.FirstOrDefault(v => v.value is { Length: >= 3 } && string.Equals(v.name?.Trim(), n, StringComparison.OrdinalIgnoreCase));
+            var ch = new[] { "R", "G", "B" };
+            var bottom = ch.Select(c => V(c + " Color Bottom") ?? V(c + " Color")).ToArray();
+            var top = ch.Select(c => V(c + " Color Top") ?? V(c + " Color")).ToArray();
+            // Needs at least two channel colours, or it is a plain tint.
+            if (bottom.Count(b => b != null) < 2) return null;
+            Color Col(MatVector v) => v == null ? Color.clear : new Color(v.value[0], v.value[1], v.value[2], 1f);
+            var lo = bottom.Select(Col).ToArray(); var hi = top.Select(Col).ToArray();
+            var src = ReadSource(stagingDir, albedo);
+            if (src == null) return null;
+            int w = src.width, h = src.height;
+            var s = src.GetPixels();
+            var px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = (y + 0.5f) / h;   // 0 = bottom of the card
+                var c0 = Color.Lerp(lo[0], hi[0], v); var c1 = Color.Lerp(lo[1], hi[1], v); var c2 = Color.Lerp(lo[2], hi[2], v);
+                for (int x = 0; x < w; x++)
+                {
+                    var m = s[y * w + x];
+                    var c = c0 * m.r + c1 * m.g + c2 * m.b;   // linear
+                    px[y * w + x] = new Color(Mathf.LinearToGammaSpace(c.r), Mathf.LinearToGammaSpace(c.g), Mathf.LinearToGammaSpace(c.b), m.a);
+                }
+            }
+            UnityEngine.Object.DestroyImmediate(src);
             return WriteLinear(path, w, h, px, true, srgb: true);
         }
 

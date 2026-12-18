@@ -11,6 +11,23 @@
 | 2 | Static mesh + materiais + texturas | 🟡 import e colisão prontos; falta o comparativo visual (LODs sem asset de teste) |
 | 3 | Cenas | 🟡 Paladin_overview e LUSH DemoMap reconstruídos (Landscape → Terrain, céu, fog, exposição); pendências abaixo |
 
+## Pendências (anotadas em 2026-12-17, testando Dreamscape DemoMap)
+
+Feito (a validar com a reimportação do DemoMap): exposição fixa calculada do PostProcessVolume (EV100 → URP), grading
+(saturação, contraste, gama, ganho, vinheta), ponto de medição na mediana dos objetos (ignora > 500 m), formas básicas
+da engine (`/Engine/BasicShapes/` → primitivos), SplineMeshComponent curvada (`SplineMeshBender`), camadas de terreno
+sem textura pintadas por inclinação, exportação da esfera de céu (`env.skySphere`).
+
+Falta:
+- Céu: montar o skybox a partir de `env.skySphere` (material de nuvens que andam).
+- Materiais sem textura feitos de gradiente: cartões de nuvem (`M_CloudCard`), planetas (`M_Planet`, unlit translúcido).
+- Água: lago (`M_Water_Base`) e rios (`M_RiverMaster`: cores raso/fundo, espuma, normal) num shader de água de verdade.
+- Partículas Cascade (`ParticleSystemComponent`, 17 templates no DemoMap) → ParticleSystem da Unity para emissores
+  simples (sprite/malha, taxa, vida, velocidade, tamanho, cor, SubUV); listar os complexos. Niagara depois.
+- DecalActor (51 no DemoMap) → URP Decal Projector.
+- ExponentialHeightFog → névoa de altura do projeto de destino (em vez de névoa linear), quando houver uma.
+- Especular/roughness de props com ORM quando o material vai para um shader estilizado.
+
 ## Pendências (anotadas em 2026-12-03, testando LUSH_StylizedEnvironmentSet/DemoMap)
 
 ### Cena / folhagem

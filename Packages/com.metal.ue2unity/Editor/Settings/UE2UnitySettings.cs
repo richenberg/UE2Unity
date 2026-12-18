@@ -28,6 +28,15 @@ namespace UE2Unity.Editor.Settings
         public bool includeDependencies = true;
         public bool importNotifiesAsEvents = true;
         public bool tintMaskShader = true;   // tint-mask materials: UE2Unity/TintMask shader (false = bake into albedo)
+        // Optional project shader for materials that move or are world-projected in UE (World Position Offset wind,
+        // world-aligned UVs). Empty = everything stays URP Lit. The shader must follow the property contract in
+        // docs/05-pipeline-materiais.md (_Triplanar/_WorldScale, _Wind/_WindStrength/_WindHeight/_RustleStrength, ...).
+        public string stylizedShader = "";
+
+        // UE lights the scene with the sky as captured with the level around it (mountains, terrain) and occluded by
+        // Lumen / distance-field AO under trees and in valleys. Unity's ambient sees only the bare skybox, so it is
+        // scaled by this factor (0-1). 0.45 matched the Dreamscape DemoMap side by side.
+        [Range(0f, 1f)] public float skyOcclusion = 0.45f;
 
         public void SetProject(string path)
         {

@@ -286,6 +286,13 @@ def material_metadata(mat):
             else _call(MEL.get_material_default_vector_parameter_value, mat, n)
         if v is not None:
             md["vectors"].append({"name": str(n), "value": [v.r, v.g, v.b, v.a]})
+    # Static switches (which branches of the graph are on: "Virtual Texture Enabled?", "Uses Gradient Map?"...).
+    md["switches"] = []
+    for n in _call(MEL.get_static_switch_parameter_names, mat) or []:
+        v = _call(MEL.get_material_instance_static_switch_parameter_value, mat, n) if inst \
+            else _call(MEL.get_material_default_static_switch_parameter_value, mat, n)
+        if v is not None:
+            md["switches"].append({"name": str(n), "value": bool(v)})
     bm = getp(base, "blend_mode")
     md["blendMode"] = getattr(bm, "name", str(bm or ""))
     md["twoSided"] = bool(getp(base, "two_sided", False))
@@ -314,7 +321,77 @@ def material_metadata(mat):
         pass
     md["constColors"] = consts
     md["landscapeLayers"] = landscape_layer_inputs(mat, base, inst)
+    md["wpo"] = _call(MEL.get_material_property_input_node, base, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET) is not None
+    md["worldTextures"] = world_projected_textures(mat, base, inst)
     return md
+
+
+_WORLD_FUNCS = ("worldaligned", "triplanar", "worldspace", "worldcoord", "worldprojection")
+
+
+def _is_world_node(n):
+    cn = n.get_class().get_name()
+    if cn == "MaterialExpressionWorldPosition":
+        return True
+    if cn == "MaterialExpressionMaterialFunctionCall":
+        f = _call(n.get_editor_property, "material_function")
+        return bool(f) and any(k in f.get_name().lower().replace("_", "") for k in _WORLD_FUNCS)
+    return False
+
+
+def world_projected_textures(mat, base, inst):
+    """Texture parameters of the base-colour graph whose UVs come from world position (WorldPosition node or a
+    WorldAligned/Triplanar function), with the first scalar parameter on that UV chain (usually the tile size in cm).
+    Lets the importer use a world-projected shader only where UE really projects by world."""
+    root = None
+    for prop in ("MP_BASE_COLOR", "MP_MATERIAL_ATTRIBUTES"):
+        root = _call(MEL.get_material_property_input_node, base, getattr(unreal.MaterialProperty, prop))
+        if root is not None:
+            break
+    out, seen, queue = {}, set(), [(root, 0)]
+
+    def scalar_value(n):
+        pn = str(n.get_editor_property("parameter_name"))
+        v = _call(MEL.get_material_instance_scalar_parameter_value, mat, pn) if inst else None
+        return pn, float(v if v is not None else n.get_editor_property("default_value"))
+
+    def chain(start, limit=12):
+        """(world?, scale param) along the inputs of a texture node (its UV chain)."""
+        world, scale, q, s = False, None, [(x, 1) for x in start], set()
+        while q:
+            n, d = q.pop(0)
+            if n is None or d > limit or n.get_name() in s:
+                continue
+            s.add(n.get_name())
+            if n.get_class().get_name() in _TEX_CLASSES:
+                continue
+            if _is_world_node(n):
+                world = True
+            if scale is None and n.get_class().get_name() == "MaterialExpressionScalarParameter":
+                scale = scalar_value(n)
+            q += [(x, d + 1) for x in (_call(MEL.get_inputs_for_material_expression, base, n) or [])]
+        return world, scale
+
+    while queue and len(seen) < 4000:
+        node, d = queue.pop(0)
+        if node is None or d > 40 or node.get_name() in seen:
+            continue
+        seen.add(node.get_name())
+        cn = node.get_class().get_name()
+        ins = _call(MEL.get_inputs_for_material_expression, base, node) or []
+        if cn in ("MaterialExpressionTextureSampleParameter2D", "MaterialExpressionTextureSample"):
+            world, scale = chain(ins)
+            pn = str(_call(node.get_editor_property, "parameter_name") or "") if "Parameter" in cn else ""
+            if world and pn and pn not in out:
+                out[pn] = scale
+        elif _is_world_node(node) and cn == "MaterialExpressionMaterialFunctionCall":
+            texs = [x for x in ins if x is not None and x.get_class().get_name() == "MaterialExpressionTextureObjectParameter"]
+            if texs:
+                _, scale = chain([x for x in ins if x not in texs], 4)
+                for t in texs:
+                    out.setdefault(str(t.get_editor_property("parameter_name")), scale)
+        queue += [(x, d + 1) for x in ins]
+    return [{"param": k, "scaleParam": v[0] if v else "", "scale": v[1] if v else 0.0} for k, v in out.items()]
 
 
 _TEX_CLASSES = ("MaterialExpressionTextureSample", "MaterialExpressionTextureSampleParameter2D",
@@ -468,9 +545,99 @@ def landscape_metadata(land, actors, world, level_name):
     log("%s: %d paint layers sampled in %.1fs" % (label, len(layers), time.time() - t0))
 
     mat = getp(land, "landscape_material")
+    grass = []
+    if mat:
+        try:
+            grass = landscape_grass(mat)
+        except Exception as ex:
+            warn("%s: landscape grass not read (%s)" % (label, ex))
     return {"name": label, "min": [minx, miny], "size": [sx, sy], "heightFile": rel + "/height.r32",
             "heightRes": HEIGHT_RES, "weightRes": WEIGHT_RES, "layers": out_layers,
-            "material": obj_pkg(mat) if mat else None}
+            "material": obj_pkg(mat) if mat else None, "grass": grass}
+
+
+def _pp(v, field="default"):
+    """PerPlatformFloat / PerPlatformInt / PerQualityLevelFloat / FloatInterval -> plain number(s)."""
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    for f in (field, "default", "default_value"):
+        x = getp(v, f)
+        if isinstance(x, (int, float)):
+            return float(x)
+    m = re.search(r"default:\s*([-\d.]+)", str(v))
+    return float(m.group(1)) if m else None
+
+
+def _interval(v):
+    lo, hi = getp(v, "min"), getp(v, "max")
+    return [float(lo), float(hi)] if lo is not None and hi is not None else [1.0, 1.0]
+
+
+def landscape_grass(mat):
+    """Landscape Grass Types of a landscape material: each LandscapeGrassOutput input names a grass type and is
+    fed by paint layer samples (optionally through an auto-slope function and a contrast). The importer scatters
+    the varieties as terrain details with the same density, scale and cull distance."""
+    base = mat.get_base_material()
+    inst = isinstance(mat, unreal.MaterialInstance)
+    bpath = base.get_path_name()
+    nodes = []
+    for i in range(8):
+        n = unreal.find_object(None, "%s:MaterialExpressionLandscapeGrassOutput_%d" % (bpath, i))
+        if n:
+            nodes.append(n)
+    out = []
+    for node in nodes:
+        ins = _call(MEL.get_inputs_for_material_expression, base, node) or []
+        for k, gi in enumerate(node.get_editor_property("grass_types")):
+            gt = gi.get_editor_property("grass_type")
+            if not gt:
+                continue
+            entry = {"name": str(gi.get_editor_property("name")), "grassType": obj_pkg(gt), "layers": [],
+                     "autoSlope": False, "contrast": 0.0, "varieties": []}
+            q, seen = [(ins[k] if k < len(ins) else None, 0)], set()
+            while q:
+                n, d = q.pop(0)
+                if n is None or d > 12 or n.get_name() in seen:
+                    continue
+                seen.add(n.get_name())
+                cn = n.get_class().get_name()
+                if cn == "MaterialExpressionLandscapeLayerSample":
+                    entry["layers"].append(str(n.get_editor_property("parameter_name")))
+                elif cn == "MaterialExpressionMaterialFunctionCall":
+                    fn = n.get_editor_property("material_function")
+                    fname = fn.get_name() if fn else ""
+                    if "auto" in fname.lower() or "slope" in fname.lower():
+                        entry["autoSlope"] = True
+                elif cn == "MaterialExpressionScalarParameter" and "contrast" in str(n.get_editor_property("parameter_name")).lower():
+                    pn = str(n.get_editor_property("parameter_name"))
+                    v = _call(MEL.get_material_instance_scalar_parameter_value, mat, pn) if inst else None
+                    entry["contrast"] = float(v if v is not None else n.get_editor_property("default_value"))
+                q += [(x, d + 1) for x in (_call(MEL.get_inputs_for_material_expression, base, n) or [])]
+            for v in gt.get_editor_property("grass_varieties"):
+                mesh = getp(v, "grass_mesh")
+                if not mesh:
+                    continue
+                entry["varieties"].append({
+                    "mesh": obj_pkg(mesh),
+                    "density": _pp(getp(v, "grass_density")) or 0.0,          # instances per 10 m x 10 m
+                    "startCull": _pp(getp(v, "start_cull_distance")) or 0.0,  # cm
+                    "endCull": _pp(getp(v, "end_cull_distance")) or 0.0,      # cm
+                    "uniform": "UNIFORM" in str(getp(v, "scaling", "")).upper(),
+                    "scaleX": _interval(getp(v, "scale_x")),
+                    "scaleY": _interval(getp(v, "scale_y")),
+                    "scaleZ": _interval(getp(v, "scale_z")),
+                    "randomRotation": bool(getp(v, "random_rotation", True)),
+                    "alignToSurface": bool(getp(v, "align_to_surface", True)),
+                    "castShadow": bool(getp(v, "cast_dynamic_shadow", True)),
+                })
+            out.append(entry)
+    return out
+
+
+SKY_SPHERE = "/Engine/EngineSky/SM_SkySphere"   # BP_Sky_Sphere and pack copies of it: painted/panning sky
+BASIC_SHAPES = "/Engine/BasicShapes/"   # Plane, Cube, Sphere, Cylinder, Cone (100 cm): placed as Unity primitives
 
 
 def level_metadata(world_pkg):
@@ -509,9 +676,31 @@ def level_metadata(world_pkg):
                 "color": _lin(getp(fc, "fog_inscattering_luminance") or getp(fc, "fog_inscattering_color")),
                 "startDistance": float(getp(fc, "start_distance", 0.0)),
                 "height": float(fc.get_world_location().z),
+                "maxOpacity": float(getp(fc, "fog_max_opacity", 1.0)),
+                "cutoffDistance": float(getp(fc, "fog_cutoff_distance", 0.0)),
+                "directionalColor": _lin(getp(fc, "directional_inscattering_luminance") or getp(fc, "directional_inscattering_color")),
+                "directionalExponent": float(getp(fc, "directional_inscattering_exponent", 4.0)),
+                "directionalStart": float(getp(fc, "directional_inscattering_start_distance", 10000.0)),
+                "volumetric": bool(getp(fc, "enable_volumetric_fog", False) or getp(fc, "volumetric_fog", False)),
+                "volumetricAlbedo": _srgb(getp(fc, "volumetric_fog_albedo")),
+                "volumetricDistance": float(getp(fc, "volumetric_fog_distance", 6000.0)),
+                "volumetricScattering": float(getp(fc, "volumetric_fog_scattering_distribution", 0.2)),
             }
+            second = getp(fc, "second_fog_data")
+            if second is not None:
+                try:
+                    env["fog"]["secondDensity"] = float(second.get_editor_property("fog_density"))
+                    env["fog"]["secondFalloff"] = float(second.get_editor_property("fog_height_falloff"))
+                    env["fog"]["secondOffset"] = float(second.get_editor_property("fog_height_offset"))
+                except Exception:
+                    pass
         if a.get_components_by_class(unreal.VolumetricCloudComponent):
             env["volumetricClouds"] = True
+        # Post process: exposure and colour grading of the level-wide (unbound) volume with the highest priority
+        if isinstance(a, unreal.PostProcessVolume) and getp(a, "enabled", True) and getp(a, "unbound", False):
+            prio = float(getp(a, "priority", 0.0))
+            if "postProcess" not in env or prio >= env["postProcess"]["priority"]:
+                env["postProcess"] = post_process_settings(a.get_editor_property("settings"), prio)
         # Lights
         for lc in a.get_components_by_class(unreal.LightComponentBase):
             kind = {"DirectionalLightComponent": "Directional", "PointLightComponent": "Point", "SpotLightComponent": "Spot",
@@ -526,8 +715,12 @@ def level_metadata(world_pkg):
                 L["range"] = float(getp(lc, "attenuation_radius", 1000.0))
             if kind == "Directional":
                 L["atmosphereSun"] = bool(getp(lc, "atmosphere_sun_light", True))
+                L["shadowDistance"] = float(getp(lc, "dynamic_shadow_distance_movable_light", 20000.0))   # cm
             if kind == "Sky":
                 L["realTimeCapture"] = bool(getp(lc, "real_time_capture", False))
+                L["lowerHemisphere"] = 1 if getp(lc, "lower_hemisphere_is_black", True) else 0
+                lh = getp(lc, "lower_hemisphere_color")
+                L["lowerHemisphereColor"] = [lh.r, lh.g, lh.b] if lh else [0, 0, 0]
             if kind == "Spot":
                 L["angle"] = float(getp(lc, "outer_cone_angle", 44.0)) * 2
             lights.append(L)
@@ -551,8 +744,19 @@ def level_metadata(world_pkg):
                 mtype = "StaticMesh"
             else:
                 continue
-            if not mesh or not obj_pkg(mesh).startswith("/Game/"):
-                continue   # engine content (sky sphere, editor helpers)
+            if not mesh:
+                continue
+            if obj_pkg(mesh) == SKY_SPHERE:
+                try:
+                    sky = sky_sphere_metadata(c)
+                except Exception as ex:
+                    warn("sky sphere %s: %s" % (label, ex))
+                    sky = None
+                if sky:
+                    env["skySphere"] = sky
+                continue
+            if not obj_pkg(mesh).startswith("/Game/") and not obj_pkg(mesh).startswith(BASIC_SHAPES):
+                continue   # engine content (sky sphere, editor helpers); basic shapes (lakes are often a Plane) are rebuilt in Unity
             ov = [obj_pkg(m) if m else "" for m in (getp(c, "override_materials") or [])]
             base = {"name": label, "mesh": obj_pkg(mesh), "meshType": mtype, "materials": ov}
             if isinstance(c, unreal.InstancedStaticMeshComponent):
@@ -563,12 +767,152 @@ def level_metadata(world_pkg):
             else:
                 e = dict(base)
                 e.update(_xform(c.get_world_transform()))
+                if isinstance(c, unreal.SplineMeshComponent):
+                    sp = spline_mesh_params(c)
+                    if sp:
+                        e["spline"] = sp
                 # Leader-pose followers report the leader's bounds: no useful placement check for them.
                 if not (isinstance(c, unreal.SkinnedMeshComponent) and getp(c, "leader_pose_component")):
                     origin, _ext, _r = unreal.SystemLibrary.get_component_bounds(c)
                     e["boundsCenter"] = vec(origin)
                 out.append(e)
+    env["exposureDefaults"] = exposure_defaults()
     return {"actors": out, "lights": lights, "texts": texts, "environment": env, "landscapes": landscapes}
+
+
+def sky_sphere_metadata(c):
+    """Sky sphere material (often a MaterialInstanceDynamic made by the blueprint): its /Game parent and the
+    parameter values, so the importer can build a Unity skybox from the same textures and colours."""
+    mats = [m for m in (c.get_materials() or []) if m]
+    if not mats:
+        return None
+    m = mats[0]
+    parent = m
+    while isinstance(parent, unreal.MaterialInstance) and not obj_pkg(parent).startswith("/Game/"):
+        parent = parent.get_editor_property("parent")
+    base = m.get_base_material()
+    out = {"material": obj_pkg(parent) if parent else "", "textures": [], "scalars": [], "vectors": []}
+    def getter(kind):
+        """Parameter reader for this material: MIDs expose k2_get_*/get_* depending on the UE version; else the
+        MaterialEditingLibrary instance getter; finally the parent's defaults."""
+        for nm in ("k2_get_%s_parameter_value" % kind, "get_%s_parameter_value" % kind):
+            f = getattr(m, nm, None)
+            if f:
+                return lambda n, f=f: _call(f, n)
+        f = getattr(MEL, "get_material_instance_%s_parameter_value" % kind)
+        return lambda n: _call(f, m, n) if isinstance(m, unreal.MaterialInstanceConstant) else None
+    try:
+        tex, sca, vec = getter("texture"), getter("scalar"), getter("vector")
+        for n in _call(MEL.get_texture_parameter_names, base) or []:
+            t = tex(n)
+            if t and isinstance(t, unreal.Texture2D):
+                out["textures"].append({"name": str(n), "texture": obj_pkg(t)})
+        for n in _call(MEL.get_scalar_parameter_names, base) or []:
+            v = sca(n)
+            if v is not None:
+                out["scalars"].append({"name": str(n), "value": float(v)})
+        for n in _call(MEL.get_vector_parameter_names, base) or []:
+            v = vec(n)
+            if v is not None:
+                out["vectors"].append({"name": str(n), "value": [float(v.r), float(v.g), float(v.b), float(v.a)]})
+    except Exception as ex:
+        warn("sky sphere parameters: %s" % ex)
+    if not out["textures"] and parent is not None and isinstance(parent, unreal.MaterialInterface):
+        md = material_metadata(parent)   # fall back to the /Game parent's values
+        out["textures"], out["scalars"], out["vectors"] = md["textures"], md["scalars"], md["vectors"]
+    # BP_Sky_Sphere keeps its colours in blueprint variables and builds the MID in its construction script, which
+    # an offscreen editor may not have run: read the variables (they are what the MID receives).
+    owner = c.get_owner()
+    bp = {}
+    if owner:
+        for key, names in (("zenithColor", ("Zenith Color", "Zenith color")), ("horizonColor", ("Horizon Color", "Horizon color")),
+                           ("cloudColor", ("Cloud Color", "Cloud color")), ("overallColor", ("Overall Color", "Overall color")),
+                           ("cloudSpeed", ("Cloud Speed", "Cloud speed")), ("cloudOpacity", ("Cloud Opacity", "Cloud opacity")),
+                           ("starsBrightness", ("Stars Brightness", "Stars brightness")), ("sunBrightness", ("Sun Brightness", "Sun brightness")),
+                           ("horizonFalloff", ("Horizon Falloff",)), ("sunHeight", ("Sun Height", "Sun height")),
+                           ("colorsFromSun", ("Colors Determined By Sun Position",))):
+            for n in names:
+                v = getp(owner, n)
+                if v is None:
+                    continue
+                if isinstance(v, unreal.LinearColor):
+                    bp[key] = [float(v.r), float(v.g), float(v.b), float(v.a)]
+                elif isinstance(v, bool):
+                    bp[key] = 1.0 if v else 0.0
+                elif isinstance(v, (int, float)):
+                    bp[key] = float(v)
+                break
+    out["bp"] = bp
+    out["baseMaterial"] = obj_pkg(base) if base else ""
+    out.update(_xform(c.get_world_transform()))
+    return out
+
+
+def spline_mesh_params(c):
+    """SplineMeshComponent deformation (component space, cm): the mesh is bent along a Hermite curve between
+    start and end; the importer rebuilds the bent mesh. None if the values can't be read."""
+    try:
+        v3 = lambda v: [float(v.x), float(v.y), float(v.z)]
+        v2 = lambda v: [float(v.x), float(v.y)]
+        axis = getp(c, "forward_axis")
+        bmin, bmax = float(getp(c, "spline_boundary_min", 0.0) or 0.0), float(getp(c, "spline_boundary_max", 0.0) or 0.0)
+        return {
+            "startPos": v3(c.get_start_position()), "startTangent": v3(c.get_start_tangent()),
+            "endPos": v3(c.get_end_position()), "endTangent": v3(c.get_end_tangent()),
+            "startScale": v2(c.get_start_scale()), "endScale": v2(c.get_end_scale()),
+            "startRoll": float(c.get_start_roll()), "endRoll": float(c.get_end_roll()),   # radians
+            "startOffset": v2(c.get_start_offset()), "endOffset": v2(c.get_end_offset()),
+            "up": v3(c.get_spline_up_dir()),
+            "axis": str(getattr(axis, "name", "X")).replace("ESplineMeshAxis.", ""),
+            "boundaryMin": bmin, "boundaryMax": bmax,
+        }
+    except Exception as ex:
+        warn("spline mesh %s: %s" % (c.get_name(), ex))
+        return None
+
+
+def _ov(s, name):
+    """Value of a post-process setting only when its override checkbox is on (else None)."""
+    try:
+        return s.get_editor_property(name) if s.get_editor_property("override_" + name) else None
+    except Exception:
+        return None
+
+
+def _v4(v):
+    return [float(v.x), float(v.y), float(v.z), float(v.w)] if v is not None else None
+
+
+def post_process_settings(s, priority):
+    """Exposure and colour grading a PostProcessVolume overrides; values it doesn't override stay null/-1."""
+    method = _ov(s, "auto_exposure_method")
+    num = lambda n: (lambda v: -1e9 if v is None else float(v))(_ov(s, n))
+    return {
+        "present": True,
+        "priority": priority,
+        "exposureMethod": str(getattr(method, "name", "")) if method is not None else "",
+        "exposureBias": num("auto_exposure_bias"),
+        "exposureMin": num("auto_exposure_min_brightness"),
+        "exposureMax": num("auto_exposure_max_brightness"),
+        "physicalCamera": bool(_ov(s, "auto_exposure_apply_physical_camera_exposure") or False),
+        "iso": num("camera_iso"), "shutter": num("camera_shutter_speed"), "aperture": num("depth_of_field_fstop"),
+        "saturation": _v4(_ov(s, "color_saturation")), "contrast": _v4(_ov(s, "color_contrast")),
+        "gamma": _v4(_ov(s, "color_gamma")), "gain": _v4(_ov(s, "color_gain")),
+        "vignette": num("vignette_intensity"), "bloom": num("bloom_intensity"),
+    }
+
+
+def exposure_defaults():
+    """Project defaults that decide what exposure a level gets where no volume overrides it."""
+    def cvar(n, d):
+        try:
+            return float(unreal.SystemLibrary.get_console_variable_float_value(n))
+        except Exception:
+            return d
+    return {"present": True, "autoExposure": cvar("r.DefaultFeature.AutoExposure", 1.0) > 0.5,
+            "method": int(cvar("r.DefaultFeature.AutoExposure.Method", 0.0)),
+            "bias": cvar("r.DefaultFeature.AutoExposure.Bias", 1.0),
+            "extendedRange": cvar("r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange", 1.0) > 0.5}
 
 
 def blendspace_metadata(bs, is_1d):
@@ -719,9 +1063,16 @@ def main():
         for p in [p for p in list(to_export) if p in by_path and class_name(by_path[p]) == "World"]:
             try:
                 LEVELS[p] = level_metadata(p)
+                sky = LEVELS[p].get("environment", {}).get("skySphere")
+                if sky:
+                    if sky.get("material", "").startswith("/Game/"):
+                        to_export.add(sky["material"])
+                    to_export.update(t["texture"] for t in sky["textures"] if t["texture"].startswith("/Game/"))
                 for l in LEVELS[p].get("landscapes", []):
                     if l.get("material") and l["material"].startswith("/Game/"):
                         to_export.add(l["material"])
+                    for g in l.get("grass", []):
+                        to_export.update(v["mesh"] for v in g["varieties"] if v["mesh"].startswith("/Game/"))
                 for e in LEVELS[p]["actors"]:
                     to_export.add(e["mesh"])
                     to_export.update(m for m in e["materials"] if m and m.startswith("/Game/"))
