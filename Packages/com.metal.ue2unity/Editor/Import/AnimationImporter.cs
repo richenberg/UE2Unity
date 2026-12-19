@@ -26,7 +26,7 @@ namespace UE2Unity.Editor.Import
     public static class AnimationImporter
     {
         const string StateFile = "_ue2unity.json";
-        public const int ImporterVersion = 20;  // 20: Cascade particles -> ParticleSystem prefabs, placed in levels. 19: UV-map palette kept when the graph feeds it to Base Color. 18: albedo must reach Base Color in the graph, water colour skips absorption. 17: distant-terrain splat baked, UE height fog -> project height fog, UE default bloom. 16: emissive x pi, stylized shader with cloud colour and terrain blend, static switches. 15: cloud cards, planets, sky sphere, landscape grass. 14: whole-word pack names, probe on the ground. 13: scored base colour/tint, utility textures skipped, landscape layer colours, linear fog
+        public const int ImporterVersion = 21;  // 21: animation float curves -> clip curves (Animator parameters), curve assets -> UECurveAsset. 20: Cascade particles -> ParticleSystem prefabs, placed in levels. 19: UV-map palette kept when the graph feeds it to Base Color. 18: albedo must reach Base Color in the graph, water colour skips absorption. 17: distant-terrain splat baked, UE height fog -> project height fog, UE default bloom. 16: emissive x pi, stylized shader with cloud colour and terrain blend, static switches. 15: cloud cards, planets, sky sphere, landscape grass. 14: whole-word pack names, probe on the ground. 13: scored base colour/tint, utility textures skipped, landscape layer colours, linear fog
 
         public static ImportReport Import(string stagingDir, Manifest m, UE2UnitySettings s, Action<float, string> progress = null)
         {
@@ -88,6 +88,14 @@ namespace UE2Unity.Editor.Import
                 progress?.Invoke(1f, "Particles");
                 var byPathP = m.assets.GroupBy(a => a.uePath).ToDictionary(g => g.Key, g => g.First());
                 ParticleImporter.Import(particleSystems, byPathP, unityPathOf, outRoot, report);
+            }
+
+            // Pass 3c: curve assets (CurveFloat / CurveVector / CurveLinearColor) -> UECurveAsset.
+            var curveAssets = m.assets.Where(a => a.status == "ok" && (a.type == "CurveFloat" || a.type == "CurveVector" || a.type == "CurveLinearColor")).ToList();
+            if (curveAssets.Count > 0)
+            {
+                progress?.Invoke(1f, "Curves");
+                CurveImporter.Import(curveAssets, outRoot, state, rulesChanged, report);
             }
 
             // Pass 4: levels (placed meshes + overrides + lights).
@@ -399,6 +407,10 @@ namespace UE2Unity.Editor.Import
                     .OrderBy(e => e.time)
                     .ToArray();
             }
+
+            // Unreal float curves (Enable_HandIK_L, Extract_Root-Loc_X...): the Animator writes them to same-named float parameters.
+            if (a.curveKeys is { Count: > 0 })
+                clip.curves = a.curveKeys.Where(c => !string.IsNullOrEmpty(c.name)).Select(c => CurveImporter.ClipCurve(c, a.length)).ToArray();
 
             mi.clipAnimations = new[] { clip };
         }

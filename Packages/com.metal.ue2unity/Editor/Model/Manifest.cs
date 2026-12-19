@@ -45,6 +45,10 @@ namespace UE2Unity.Editor.Model
         public float[] rootDelta;
         public List<NotifyInfo> notifies = new();
         public List<string> curves = new();
+        public List<CurveKeys> curveKeys = new();   // keys of each float curve (gameplay curves read through the Animator)
+
+        // CurveFloat / CurveVector / CurveLinearColor
+        public List<CurveTrack> curveTracks = new();
 
         // BlendSpace / BlendSpace1D
         public List<AxisInfo> axes = new();
@@ -90,6 +94,13 @@ namespace UE2Unity.Editor.Model
         // ParticleSystem (Cascade, read from its T3D text)
         public CascadeSystem cascade;
     }
+
+    /// <summary>Float curve of an AnimSequence: times in seconds.</summary>
+    [Serializable] public sealed class CurveKeys { public string name; public float[] times; public float[] values; }
+    /// <summary>One FRichCurve of a curve asset.</summary>
+    [Serializable] public sealed class CurveTrack { public List<CurveKey> keys = new(); }
+    /// <summary>Rich curve key: interp is RCIM_Linear, RCIM_Constant or RCIM_Cubic (tangents per second, as in Unity).</summary>
+    [Serializable] public sealed class CurveKey { public float t, v, @in, @out; public string interp; }
 
     /// <summary>Cascade system: emitters with their LOD 0 modules. See Tools~/ue/cascade.py for the layout.</summary>
     [Serializable] public sealed class CascadeSystem { public List<CascadeEmitter> emitters = new(); public float[] lodDistances; }

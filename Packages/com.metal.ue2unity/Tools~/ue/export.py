@@ -155,7 +155,48 @@ def anim_metadata(anim):
         meta["curves"] = [str(c) for c in AL.get_animation_curve_names(anim, unreal.RawCurveTrackTypes.RCT_FLOAT)]
     except Exception:
         pass
+    # Float curve keys (seconds, value): gameplay curves such as Enable_HandIK_L or Extract_Root-Loc_X.
+    # List of {name, times, values}: Unity's JsonUtility reads neither dictionaries nor nested lists.
+    keys = []
+    for c in meta.get("curves", []):
+        try:
+            times, values = AL.get_float_keys(anim, c)
+            keys.append({"name": c, "times": [round(t, 5) for t in times], "values": [round(v, 5) for v in values]})
+        except Exception as e:
+            warn("curve keys failed for %s %s: %s" % (anim.get_path_name(), c, e))
+    if keys:
+        meta["curveKeys"] = keys
     return meta
+
+
+CURVE_SAMPLES = 48
+
+
+def _sampled_track(fn, t0, t1, n=CURVE_SAMPLES):
+    """Keys sampled from fn(t) with central-difference tangents. Unreal's Python does not expose FRichCurve keys
+    (UCurveFloat.FloatCurve / UCurveVector.FloatCurves are not reflected for scripting), so curves are evaluated."""
+    if t1 <= t0:
+        t1 = t0 + 1.0
+    ts = [t0 + (t1 - t0) * i / (n - 1) for i in range(n)]
+    vs = [fn(t) for t in ts]
+    keys = []
+    for i, (t, v) in enumerate(zip(ts, vs)):
+        j0, j1 = max(0, i - 1), min(n - 1, i + 1)
+        slope = (vs[j1] - vs[j0]) / (ts[j1] - ts[j0]) if ts[j1] > ts[j0] else 0.0
+        keys.append({"t": round(t, 5), "v": round(v, 5), "in": round(slope, 5), "out": round(slope, 5), "interp": "RCIM_Cubic"})
+    return {"keys": keys}
+
+
+def curve_asset_metadata(obj, cls):
+    """CurveFloat / CurveVector / CurveLinearColor assets: one sampled track per channel (Unity rebuilds AnimationCurves)."""
+    t0, t1 = obj.get_time_range()
+    if cls == "CurveFloat":
+        tracks = [_sampled_track(lambda t: obj.get_float_value(t), t0, t1)]
+    elif cls == "CurveVector":
+        tracks = [_sampled_track(lambda t, a=a: getattr(obj.get_vector_value(t), a), t0, t1) for a in ("x", "y", "z")]
+    else:
+        tracks = [_sampled_track(lambda t, a=a: getattr(obj.get_linear_color_value(t), a), t0, t1) for a in ("r", "g", "b", "a")]
+    return {"curveTracks": tracks, "timeRange": [round(t0, 5), round(t1, 5)]}
 
 
 BLEND_SPACES = ("BlendSpace", "BlendSpace1D")
@@ -1253,6 +1294,9 @@ def main():
                 obj = unreal.load_asset(object_path(pkg))
                 entry["skeleton"] = skeleton_of(ad)
                 entry.update(montage_metadata(obj, out_dir))
+
+            elif cls in ("CurveFloat", "CurveVector", "CurveLinearColor"):
+                entry.update(curve_asset_metadata(unreal.load_asset(object_path(pkg)), cls))
 
             elif cls == "Skeleton":
                 entry["status"] = "skipped"
