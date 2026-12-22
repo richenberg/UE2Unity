@@ -1,34 +1,40 @@
-# Boas práticas
+# Conventions
 
-## Código C#
-- Namespace `UE2Unity.Editor.*` e assembly `UE2Unity.Editor.asmdef`, só para o Editor.
-- Uma responsabilidade por classe: os Importers não conhecem a UI, e a UI só conversa com o `ConversionService`.
-- Nada de caminho hardcoded: tudo passa por `UE2UnitySettings` (ScriptableSingleton / Preferences).
-- `AssetDatabase.StartAssetEditing/StopAssetEditing` em lote, sempre num `try/finally`.
-- Processo externo assíncrono, cancelável e com log em streaming.
+## C# code
+- Namespace `UE2Unity.Editor.*`, assembly `UE2Unity.Editor.asmdef`, Editor only.
+- One responsibility per class. The importers know nothing about the UI, and the UI only talks to
+  `ConversionService`.
+- No hardcoded paths. Everything goes through `UE2UnitySettings` (ScriptableSingleton and
+  Preferences).
+- `AssetDatabase.StartAssetEditing` and `StopAssetEditing` around a batch, always in a
+  `try/finally`.
+- The external process runs asynchronously, can be cancelled, and streams its log.
 
-## Python (Unreal)
-- Compatível com o Python embutido da UE 5.8, sem dependências externas.
-- Entrada e saída só por JSON (`--in selection.json --out manifest.json`); nada de estado global.
-- Um exporter por tipo, em `exporters/`.
-- Falhas por asset viram uma entrada `error` no manifest em vez de derrubar o lote.
+## Python (Unreal side)
+- Works with the Python built into UE 5.8, with no outside dependency.
+- Input and output through JSON only (`--in selection.json --out manifest.json`), with no global
+  state.
+- One exporter per type, under `exporters/`.
+- A failure on one asset becomes an `error` entry in the manifest instead of taking the batch down.
 
-## Contrato
-- O `manifest.json` é a única interface entre os dois lados, e o seu schema é versionado.
-- Quando o schema mudar, atualizar [03-arquitetura.md](03-arquitetura.md).
+## Contract
+- `manifest.json` is the only interface between the two sides, and its schema is versioned.
+- When the schema changes, update [03-arquitetura.md](03-arquitetura.md).
 
-## Pastas e nomes
-- Saída sempre em `Assets/UE2Unity/<Projeto>/`; nunca escrever fora dela.
-- Os nomes preservam os da Unreal (`SK_`, `SM_`, `A_`, `M_`, `MI_`, `T_`), com prefixos Unity só em assets gerados (`AC_` para Animator Controller, `AV_` para Avatar).
+## Folders and names
+- Output always under `Assets/UE2Unity/<Project>/`, never outside it.
+- Names keep Unreal's own (`SK_`, `SM_`, `A_`, `M_`, `MI_`, `T_`). Unity prefixes appear only on
+  generated assets (`AC_` for an Animator Controller, `AV_` for an Avatar).
 
-## Testes
-- Testes EditMode em `Tests/Editor`, com fixtures de manifest e FBXs pequenos.
-- Para cada fase, um checklist manual de "critério de pronto" rodando a conversão de ponta a ponta num projeto Unreal de origem real.
+## Tests
+- EditMode tests in `Tests/Editor`, with manifest fixtures and small FBX files.
+- Each phase also has a manual checklist of what counts as done, run end to end against a real
+  Unreal project.
 
 ## Git
-- Commits pequenos, em inglês e no imperativo (`Add anim notify import`).
-- Uma branch por fase (`phase/1-animation`).
-- `Library/`, `staging/` e FBXs de teste grandes ficam fora do repositório.
+- Small commits, in English, in the imperative (`Add anim notify import`).
+- One branch per phase (`phase/1-animation`).
+- `Library/`, `staging/` and large test FBX files stay out of the repository.
 
-## Decisões
-Toda escolha não óbvia vira uma entrada em [02-decisoes.md](02-decisoes.md).
+## Decisions
+Every choice that is not obvious becomes an entry in [02-decisoes.md](02-decisoes.md).

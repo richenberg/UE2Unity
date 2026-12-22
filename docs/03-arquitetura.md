@@ -1,32 +1,32 @@
-# Arquitetura
+# Architecture
 
 ```
 Unity Editor (EditorWindow, UI Toolkit)
-  │ 1. Scan: roda a Unreal headless com scan.py
+  │ 1. Scan: runs Unreal headless with scan.py
   ▼
 UnrealEditor-Cmd.exe <uproject> -run=pythonscript -script="Tools~/ue/scan.py ..."
-  │ lê o Asset Registry → staging/registry.json
+  │ reads the Asset Registry -> staging/registry.json
   ▼
-Unity: árvore de seleção ← registry.json
-  │ 2. Convert: grava selection.json e roda export.py
+Unity: selection tree <- registry.json
+  │ 2. Convert: writes selection.json and runs export.py
   ▼
-Unreal: export.py → staging/<Projeto>/{fbx,textures}/ + manifest.json
+Unreal: export.py -> staging/<Project>/{fbx,textures}/ + manifest.json
   ▼
-Unity: Importers (C#) leem manifest.json → Assets/UE2Unity/<Projeto>/...
+Unity: the C# importers read manifest.json -> Assets/UE2Unity/<Project>/...
 ```
 
-## Pastas do repositório
+## Repository folders
 ```
 UE2Unity/
   docs/
-  Packages/com.metal.ue2unity/      pacote UPM
+  Packages/com.metal.ue2unity/      the UPM package
     package.json
     Editor/
       UI/          (UXML, USS, EditorWindow)
-      Unreal/      (localizar a engine, rodar o processo, ler os logs)
+      Unreal/      (locating the engine, running it, reading its log)
       Import/      (AnimationImporter, MeshImporter, MaterialImporter, SceneImporter)
-      Model/       (DTOs do manifest)
-    Tools~/ue/     scripts Python que rodam dentro da Unreal
+      Model/       (manifest DTOs)
+    Tools~/ue/     Python that runs inside Unreal
       scan.py
       export.py
       exporters/   (anim.py, skeletal.py, static.py, material.py, level.py)
@@ -34,18 +34,19 @@ UE2Unity/
 ```
 
 ## Staging
-Fica em `<UnityProject>/Library/UE2Unity/staging/<Projeto>/`. Não é versionado e pode ser apagado a qualquer momento.
+Lives in `<UnityProject>/Library/UE2Unity/staging/<Project>/`. It is not versioned and can be
+deleted at any time.
 
-## Saída na Unity
+## Output in Unity
 ```
-Assets/UE2Unity/<Projeto>/
+Assets/UE2Unity/<Project>/
   Characters/<Skeleton>/{Meshes,Animations,Avatars,Controllers}
   Meshes/  Materials/  Textures/  Prefabs/  Scenes/
-  _ue2unity.json   (hashes, flags "edited", mapa caminho UE → GUID Unity)
+  _ue2unity.json   (hashes, "edited" flags, a map from the UE path to the Unity GUID)
 ```
-Os caminhos espelham `/Game/...` dentro de cada categoria.
+Inside each category the paths mirror `/Game/...`.
 
-## Contrato `manifest.json` (rascunho)
+## The `manifest.json` contract (draft)
 ```json
 {
   "version": 1, "engine": "5.8", "project": "Export",
@@ -58,21 +59,18 @@ Os caminhos espelham `/Game/...` dentro de cada categoria.
   ]
 }
 ```
-O schema é versionado: qualquer mudança incompatível incrementa `version`.
+The schema is versioned. Any incompatible change bumps `version`.
 
-## Localizar a Unreal
-Ordem de busca:
-1. `EngineAssociation` do `.uproject`.
-2. `C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat` (launcher
-   antigo).
-3. `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl` (launcher novo, o
-   da aba Develop): uma instalação por linha, `artifactId` `UE_<versão>`.
-4. Registro do Windows: `HKCU\SOFTWARE\Epic Games\Unreal Engine\Builds`,
-   lido via `reg.exe` porque `Microsoft.Win32.Registry` não existe no perfil
-   .NET Standard.
-5. `C:\ProgramData\Epic\UnrealEngine\Install.ini`, seção `[Installations]`.
-6. Caminho manual nas Preferences.
+## Locating Unreal
+Search order:
+1. The `.uproject`'s `EngineAssociation`.
+2. `C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat`, written by the old launcher.
+3. `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl`, written by the new launcher, the one
+   with the Develop tab. One install per line, under `artifactId` `UE_<version>`.
+4. The Windows registry, `HKCU\SOFTWARE\Epic Games\Unreal Engine\Builds`, read through `reg.exe`
+   because `Microsoft.Win32.Registry` is missing from the .NET Standard profile.
+5. `C:\ProgramData\Epic\UnrealEngine\Install.ini`, section `[Installations]`.
+6. A path set by hand in Preferences.
 
-Nas fontes 3 e 5 o `EngineAssociation` pode ser um GUID em vez de uma versão;
-quando nenhuma chave bate, a versão em `Engine/Build/Build.version` de cada
-raiz registrada decide.
+In sources 3 and 5 the `EngineAssociation` can be a GUID instead of a version. When no key matches,
+the version in each registered root's `Engine/Build/Build.version` decides.

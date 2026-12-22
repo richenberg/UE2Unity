@@ -1,64 +1,107 @@
-# Pipeline de materiais e static meshes (Fase 2)
+# Material and static mesh pipeline (phase 2)
 
-## Estratégia
-URP Lit + mapeamento de texturas a partir das Material Instances. Para materiais complexos, bake opcional pela Unreal.
+## Approach
+URP Lit plus a texture mapping taken from the Material Instances. For complex materials, an
+optional bake in Unreal.
 
-## Conversões obrigatórias
-| Unreal | Unity URP Lit | Como |
+## Conversions that are not optional
+| Unreal | Unity URP Lit | How |
 |---|---|---|
-| Normal (DirectX, Y−) | Normal (OpenGL, Y+) | Inverter o canal G (no import: `flipGreenChannel` ou reprocessar) |
-| Roughness | Smoothness | `1 − r` |
-| ORM (R=AO, G=Rough, B=Metal) | Metallic map (R=Metal, G=AO, A=Smoothness) | Reempacotar numa nova textura |
-| BaseColor | `_BaseMap` (sRGB) | Direto |
-| Emissive × intensidade | `_EmissionMap` + `_EmissionColor` HDR | |
-| Opacity / masked | Surface Transparent / Alpha Clipping | Pelo blend mode |
+| Normal (DirectX, Y-) | Normal (OpenGL, Y+) | Flip the G channel, through `flipGreenChannel` on import or by reprocessing |
+| Roughness | Smoothness | `1 - r` |
+| ORM (R=AO, G=Rough, B=Metal) | Metallic map (R=Metal, G=AO, A=Smoothness) | Repack into a new texture |
+| BaseColor | `_BaseMap` (sRGB) | Straight across |
+| Emissive times intensity | `_EmissionMap` and HDR `_EmissionColor` | |
+| Opacity, masked | Surface Transparent, Alpha Clipping | By blend mode |
 | Two-sided | `Render Face = Both` | |
 
-A Material Instance é lida pelo parent + overrides, com nomes de parâmetros mapeados por heurística: `BaseColor`, `Albedo`, `Diffuse`, `Normal`, `ORM`, `RMA`, etc.
+The Material Instance is read as parent plus overrides, with parameter names mapped by heuristic:
+`BaseColor`, `Albedo`, `Diffuse`, `Normal`, `ORM`, `RMA` and so on.
 
 ## Static meshes
-FBX por asset, com LOD0 na v1. Nanite exporta o mesh original. As colisões simples viram colliders.
+One FBX per asset, LOD0 in v1. Nanite exports the original mesh. Simple collision becomes colliders.
 
-## Validação
-Comparativo lado a lado entre Unreal e Unity, com iluminação equivalente (direcional + tonemapping ACES). Foi a principal crítica nos comentários do Reddit.
+## Checking the result
+A side by side of Unreal and Unity under equivalent lighting (a directional light and ACES
+tonemapping). That was the main criticism in the Reddit comments.
 
-## Implementado (2026-12-03)
+## Implemented (2026-12-03)
 - **Export (`export.py`):**
-  - `Texture2D` sai em PNG (`tex/`), com `srgb` e `isNormalMap`, este lido do compression setting.
-  - `Material` e `MaterialInstanceConstant` viram metadados: parâmetros de textura, escalar e vetor (já com os valores herdados do parent), as texturas usadas sem parâmetro, `blendMode` e `twoSided`.
-  - Meshes (`StaticMesh` e `SkeletalMesh`) gravam os slots (`slot`, `material`, `materialName`).
-  - As dependências mesh → materiais → texturas entram sozinhas na seleção.
+  - `Texture2D` comes out as PNG in `tex/`, with `srgb` and `isNormalMap`, the latter read from the
+    compression setting.
+  - `Material` and `MaterialInstanceConstant` become metadata: texture, scalar and vector
+    parameters, already carrying the values inherited from the parent, plus the textures used
+    without a parameter, `blendMode` and `twoSided`.
+  - Meshes (`StaticMesh` and `SkeletalMesh`) record their slots (`slot`, `material`,
+    `materialName`).
+  - The dependencies from mesh to materials to textures join the selection on their own.
 - **Import (`MaterialImporter.cs`):**
-  - Gera um `.mat` URP Lit por material.
-  - Cada textura é classificada pelo nome do parâmetro e, se não bater, pelo sufixo do nome (`_D`, `_N`, `_ORM`, `_RMA`, `_MSR`, `_R`, `_M`, `_AO`, `_E`).
-  - Máscaras empacotadas (ORM/RMA/MSR) são reempacotadas em `<mat>_MetallicSmoothness.png` (R = metal, A = 1 − rough) e em `<mat>_Occlusion.png`.
-  - Masked vira Alpha Clipping; Translucent/Additive viram Transparent.
-  - Normal maps são importados com `flipGreenChannel`.
-- **Meshes:** usam `AddRemap` nos slots para apontar aos `.mat` gerados, pelo nome do material e também pelo nome do slot.
+  - Writes one URP Lit `.mat` per material.
+  - Every texture is classified by its parameter name and, failing that, by the suffix of its name
+    (`_D`, `_N`, `_ORM`, `_RMA`, `_MSR`, `_R`, `_M`, `_AO`, `_E`).
+  - Packed masks (ORM, RMA, MSR) are repacked into `<mat>_MetallicSmoothness.png` (R = metal,
+    A = 1 - rough) and `<mat>_Occlusion.png`.
+  - Masked becomes Alpha Clipping. Translucent and Additive become Transparent.
+  - Normal maps are imported with `flipGreenChannel`.
+- **Meshes** use `AddRemap` on their slots to point at the generated `.mat`, by material name and
+  also by slot name.
 
-### Verificado
-- SM_Door, SM_Cube e SM_TargetBaseMesh: escala correta, cores dos parâmetros aplicadas.
-- SKM_Manny (Tavern), 2 slots: textura base, normal e MetallicSmoothness (da MSR), com alpha clip.
+### Verified
+- SM_Door, SM_Cube and SM_TargetBaseMesh: right scale, parameter colours applied.
+- SKM_Manny (Tavern), 2 slots: base texture, normal and MetallicSmoothness (from the MSR), with
+  alpha clip.
 
-### Limitações
-- Materiais procedurais, como o grid do LevelPrototyping, viram uma aproximação: textura mais a cor principal.
-- Custom nodes, material functions e world-aligned não são traduzidos.
-- LODs: o export manda todos (FbxLODGroup), e a Unity monta o LODGroup. Ainda não foi testado, porque os meshes de teste têm 1 LOD só.
-### Colisão (2026-12-03)
-- **Como funciona:** os static meshes exportam a colisão simples como nós `UCX_<mesh>`. No import, cada `UCX_` vira um `MeshCollider` convexo e perde o renderer.
-- **Testado com:** SM_Door, SM_Cube, SM_Ramp e SM_Cylinder. Cada um ficou com 1 collider do tamanho do mesh.
+### Limitations
+- Procedural materials, such as the LevelPrototyping grid, come out as an approximation: a texture
+  plus the main colour.
+- Custom nodes, material functions and world-aligned projection are not translated.
+- LODs: the export sends all of them (FbxLODGroup) and Unity builds the LODGroup. Not tested yet,
+  because the test meshes have a single LOD.
+
+### Collision (2026-12-03)
+- **How it works:** static meshes export their simple collision as `UCX_<mesh>` nodes. On import
+  each `UCX_` becomes a convex `MeshCollider` and loses its renderer.
+- **Tested with** SM_Door, SM_Cube, SM_Ramp and SM_Cylinder. Each ended up with one collider the
+  size of the mesh.
+
 ### Paladin RPG Set (Polyphoria), 2026-12-03
-- 2 personagens, 11 materiais e 46 assets. Avatares Humanoid válidos.
-- O master `M_Base_Complex_Master` usa uma máscara ID com 7 cores. O tint é assado por material: as variantes vermelha e azul/dourada saem diferentes.
-- Bug corrigido: `LogoTexture` (`T_UE_Logo_M`) era lida como mapa metálico por causa do sufixo `_M`.
-### Pacotes estilizados (SoStylized, Dreamscape, Orasot), 2026-12-17
-Os masters estilizados têm dezenas de entradas (ruído, vento, poças, neve, colormap de mundo), e a regra "primeiro parâmetro com *color*" errava a cor base: `Wind Color Noise` virava o albedo das pedras, e a casca virava o albedo das folhas.
-- **Cor base por pontuação** (`PickBaseColor`): sufixo de cor (`_BC`, `_C`, `_D`) +3, nome do parâmetro (`BaseColor`/`Albedo` +3, `Color`/`Texture` +1), sRGB +1 e **+2 por palavra em comum com o nome do material** (`MI_TreeLeaves_01` → `T_Leaves_Round_01_C`). Ficam fora: ruído, vento, poças, matiz, variação, gradiente, neve, areia, musgo, colormap etc. Material *masked* sem textura de cor usa a máscara (folhas recortadas tingidas por vetor).
-- **Texturas utilitárias ignoradas** (`/Engine/`, pasta `Utility`, `T_White`, `T_WhiteLinear`, `FlatNormal`): eram lidas como metal = 1 e emissão branca.
-- **Tinta por relação** (`PickTint`): o vetor que divide uma palavra com o parâmetro da textura base (`Rock Texture` → `Rock Tint`), senão um vetor genérico (`Color Tint`, `Base Color`, `Leaf Color`). Vetores de reflexo, SSS, vento, neve etc. não contam.
-- **Emissão** só com `Emissive Intensity` > 0, multiplicada por ela.
-- **Terreno:** o export lê o nó `LandscapeLayerBlend` (campo `landscapeLayers` do material: por camada, a primeira cor e a primeira textura acima da entrada). Camada sem textura própria vira uma textura de cor sólida (LowPoly: cores constantes; Orasot: `GrassColor`). Camadas ganham a tinta `<Camada> Tint` em `diffuseRemapMax`. Ruído e colormap com o nome da camada não entram.
-- **Névoa:** fog **linear** a partir da `start distance` da Unreal, terminando onde restaria ~5% da cena, com a densidade tirada da altura mediana dos atores (antes: exponencial a 1,7 m acima da origem, que cobria mapas cujo conteúdo fica longe da altura do fog).
-- **Siglas curtas como palavra inteira:** `ORM`, `ARM`, `RMA`, `MSR`, `RAOH`, `RHAO` só batem como palavra (`Color Map` contém "orm" e era lido como ORM).
-- **Exposição:** o ponto de medição fica 1,6 m acima do chão real no centro do mapa (raio para baixo / terreno), não 1,6 m acima do ponto mais baixo dos objetos, que em mapas com vale ficava abaixo do chão e medía escuro (+1,4 EV, pedras estouradas).
-- **Resultado (lotes Cenarios_A do Lust Fall):** Orasot e LowPoly com chão e árvores coloridos; folhas do Dreamscape verdes e recortadas. **Limite:** o master de pedra do SoStylized projeta a textura no mundo (escala 20 m) e mistura colormap, listras e matiz; em URP Lit a pedra fica cinza-clara quase branca. Caminho: assar o material na Unreal (pendência no roadmap).
+- 2 characters, 11 materials, 46 assets. Humanoid avatars valid.
+- The master `M_Base_Complex_Master` uses an ID mask with 7 colours. The tint is baked per material,
+  so the red and the blue and gold variants come out different.
+- Bug fixed: `LogoTexture` (`T_UE_Logo_M`) was being read as a metallic map because of the `_M`
+  suffix.
+
+### Stylized packs (SoStylized, Dreamscape, Orasot), 2026-12-17
+The stylized masters have dozens of entries (noise, wind, puddles, snow, a world colormap), and the
+rule "first parameter containing *color*" picked the wrong base colour. `Wind Color Noise` became
+the albedo of the rocks, and bark became the albedo of the leaves.
+- **Base colour by score** (`PickBaseColor`): a colour suffix (`_BC`, `_C`, `_D`) scores +3, the
+  parameter name scores +3 for `BaseColor` or `Albedo` and +1 for `Color` or `Texture`, sRGB scores
+  +1, and **every word shared with the material name scores +2** (`MI_TreeLeaves_01` picks
+  `T_Leaves_Round_01_C`). Left out: noise, wind, puddles, hue, variation, gradient, snow, sand,
+  moss, colormap and the like. A masked material with no colour texture uses the mask, for cut out
+  leaves tinted by a vector.
+- **Utility textures ignored** (`/Engine/`, the `Utility` folder, `T_White`, `T_WhiteLinear`,
+  `FlatNormal`). They were being read as metal = 1 and white emission.
+- **Tint by relation** (`PickTint`): the vector that shares a word with the base texture's parameter
+  (`Rock Texture` goes with `Rock Tint`), otherwise a generic vector (`Color Tint`, `Base Color`,
+  `Leaf Color`). Vectors for reflection, SSS, wind and snow do not count.
+- **Emission** only when `Emissive Intensity` is above 0, multiplied by it.
+- **Terrain:** the export reads the `LandscapeLayerBlend` node (the material's `landscapeLayers`
+  field: per layer, the first colour and the first texture above the input). A layer with no texture
+  of its own becomes a solid colour texture (LowPoly uses constant colours, Orasot uses
+  `GrassColor`). Layers take the `<Layer> Tint` into `diffuseRemapMax`. Noise and colormaps carrying
+  the layer name stay out.
+- **Fog:** **linear** fog from Unreal's start distance, ending where about 5% of the scene would be
+  left, with the density taken from the median height of the actors. It used to be exponential at
+  1.7 m above the origin, which swallowed maps whose content sits far from the fog height.
+- **Short acronyms match as whole words only:** `ORM`, `ARM`, `RMA`, `MSR`, `RAOH`, `RHAO`.
+  `Color Map` contains "orm" and was being read as ORM.
+- **Exposure:** the metering point sits 1.6 m above the real ground at the centre of the map (a ray
+  downward, or the terrain), not 1.6 m above the lowest object. On maps with a valley that fell
+  below the ground and metered dark, giving +1.4 EV and blown out rocks.
+- **Result (the Cenarios_A batches of Lust Fall):** Orasot and LowPoly come through with coloured
+  ground and trees, and the Dreamscape leaves are green and cut out. **The limit:** the SoStylized
+  rock master projects its texture in world space at a 20 m scale and mixes a colormap, stripes and
+  hue. Under URP Lit the rock ends up a pale grey, close to white. The way out is baking the
+  material in Unreal, which is on the roadmap.

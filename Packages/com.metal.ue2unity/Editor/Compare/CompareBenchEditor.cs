@@ -65,6 +65,15 @@ namespace UE2Unity.Editor.Compare
                     var r = CompareBenchRunner.BuildGrids(b, _runLabel);
                     _status = $"Diferença média: {(r.Count > 0 ? r.Average(x => x.diff) : 0):0.0} em {r.Count} fotos.";
                 }
+                if (GUILayout.Button(new GUIContent("Exportar pares para a página",
+                        "Escreve pagina/: as duas fotos de cada câmera e pairs.json, que docs/compare.html vira " +
+                        "um slider por câmera. Copie o conteúdo para docs/images/pairs/ do repositório.")))
+                {
+                    var n = CompareBenchRunner.ExportPairs(b, CompareBenchRunner.BuildGrids(b, _runLabel));
+                    _status = n == 0 ? "Nenhum par completo (faltam fotos dos dois lados)."
+                                     : $"{n} pares em {CompareBenchRunner.PairsDir(b)}.";
+                    if (n > 0) EditorUtility.RevealInFinder(CompareBenchRunner.PairsDir(b) + "/");
+                }
                 if (GUILayout.Button("Abrir pasta"))
                 {
                     Directory.CreateDirectory(CompareBenchRunner.Root(b));

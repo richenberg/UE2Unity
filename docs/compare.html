@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UE2Unity — Unreal against Unity</title>
-<meta name="claude:search" content="A before and after gallery for UE2Unity, the tool that rebuilds Unreal Engine 5 assets inside Unity 6. Each shot is a drag slider: the Unreal frame on the left of the handle, the same camera in Unity on the right, so you can wipe between them. Dark page, one slider per scene, with a note on what the converter had to solve. Like a photo comparison slider or an image wipe.">
+<title>UE2Unity, Unity against Unreal</title>
+<meta name="claude:search" content="A before and after gallery for UE2Unity, the tool that rebuilds Unreal Engine 5 assets inside Unity 6. Each shot is a drag slider: the converted Unity frame on one side of the handle, the Unreal original on the other, same camera, so you can wipe between them. Dark page, one slider per camera, with a swap button and a difference score. It works like a photo comparison slider or an image wipe.">
 <style>
   :root {
     --bg: #0e1116;
@@ -27,16 +27,46 @@
   .wrap { max-width: 1040px; margin: 0 auto; }
 
   header { padding: 56px 0 8px; text-align: center; }
-  header img { width: 96px; height: 96px; }
+  header img.logo { width: 96px; height: 96px; }
   h1 { font-size: 2rem; margin: 14px 0 6px; letter-spacing: -0.02em; }
-  header p { color: var(--muted); margin: 0 auto; max-width: 56ch; }
-  header a { color: var(--unity); }
+  header p { color: var(--muted); margin: 0 auto; max-width: 58ch; }
+  a { color: var(--unity); }
 
-  .shot { margin: 56px 0 0; }
-  .shot h2 { font-size: 1.15rem; margin: 0 0 4px; letter-spacing: -0.01em; }
-  .shot .sub { color: var(--muted); font-size: 0.92rem; margin: 0 0 16px; }
+  .bar {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 22px 0 0;
+  }
+  button {
+    font: inherit;
+    font-size: 0.88rem;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--unity); }
+  button:focus-visible { outline: 2px solid var(--unity); outline-offset: 2px; }
 
-  /* The slider. Both images are the same size and the same camera. */
+  .shot { margin: 52px 0 0; }
+  .shot h2 { font-size: 1.12rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .shot .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 14px; }
+  .shot .sub .score {
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 1px 9px;
+    margin-left: 6px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+
+  /* The slider: two frames of the same camera, one wiped over the other. */
   .compare {
     position: relative;
     overflow: hidden;
@@ -49,17 +79,10 @@
     -webkit-user-select: none;
   }
   .compare:focus-visible { outline: 2px solid var(--unity); outline-offset: 3px; }
-  .compare img {
-    display: block;
-    width: 100%;
-    height: auto;
-    pointer-events: none;
-  }
-  /* The second image sits on top, revealed from the left edge. */
+  .compare img { display: block; width: 100%; height: auto; pointer-events: none; }
   .compare .top {
     position: absolute;
     inset: 0;
-    width: 100%;
     overflow: hidden;
     clip-path: inset(0 calc(100% - var(--pos, 50%)) 0 0);
   }
@@ -86,7 +109,6 @@
     border-radius: 50%;
     background: rgba(14, 17, 22, 0.78);
     border: 2px solid rgba(255, 255, 255, 0.85);
-    backdrop-filter: blur(2px);
     display: grid;
     place-items: center;
   }
@@ -105,10 +127,12 @@
     border: 1px solid rgba(255, 255, 255, 0.14);
     pointer-events: none;
   }
-  .compare .tag.left { left: 12px; color: var(--ue); }
-  .compare .tag.right { right: 12px; color: var(--unity); }
+  .compare .tag.left { left: 12px; }
+  .compare .tag.right { right: 12px; }
+  .tag[data-engine="unity"] { color: var(--unity); }
+  .tag[data-engine="unreal"] { color: var(--ue); }
 
-  .note {
+  .note, .warn {
     margin: 14px 0 0;
     padding: 14px 16px;
     background: var(--panel);
@@ -116,13 +140,14 @@
     border-left: 3px solid var(--unity);
     border-radius: 0 8px 8px 0;
     color: var(--muted);
-    font-size: 0.93rem;
+    font-size: 0.92rem;
   }
-  .note b { color: var(--ink); font-weight: 600; }
+  .warn { border-left-color: #e3a008; }
+  .note b, .warn b { color: var(--ink); font-weight: 600; }
 
-  figure { margin: 56px 0 0; }
+  figure { margin: 52px 0 0; }
   figure img { width: 100%; border: 1px solid var(--line); border-radius: 10px; display: block; }
-  figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
+  figcaption { color: var(--muted); font-size: 0.89rem; margin-top: 10px; }
 
   footer {
     margin-top: 72px;
@@ -132,7 +157,6 @@
     font-size: 0.85rem;
     text-align: center;
   }
-  footer a { color: var(--unity); }
 
   @media (max-width: 560px) {
     header { padding-top: 36px; }
@@ -145,50 +169,28 @@
 <div class="wrap">
 
   <header>
-    <img src="brand/ue2u-icon-256.png" alt="">
-    <h1>Unreal on the left, Unity on the right</h1>
+    <img class="logo" src="brand/ue2u-icon-256.png" alt="">
+    <h1>The same camera, in both engines</h1>
     <p>
-      Every pair below is one camera, rendered in Unreal Engine 5 and then in
-      Unity 6 URP after <a href="https://github.com/richenberg/UE2Unity">UE2Unity</a>
-      converted the level. Drag the handle, or use the arrow keys.
+      Every pair below is one camera position, one angle and one field of view, photographed in
+      Unity 6 URP after <a href="https://github.com/richenberg/UE2Unity">UE2Unity</a> converted the
+      level, and in Unreal Engine 5. Drag the handle, or use the arrow keys.
     </p>
+    <div class="bar">
+      <button id="swap">Swap sides</button>
+      <button id="reset">Centre every handle</button>
+    </div>
   </header>
 
-  <section class="shot">
-    <h2>Dreamscape — DemoMap</h2>
-    <p class="sub">Landscape rebuilt as Terrain, painted grass, lights, fog and exposure read from the PostProcessVolume.</p>
-
-    <div class="compare" tabindex="0" role="slider"
-         aria-label="Unreal against Unity, DemoMap"
-         aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"
-         aria-valuetext="50% Unreal">
-      <img src="images/demomap-unity.png" alt="The DemoMap in Unity 6 URP after conversion.">
-      <div class="top">
-        <img src="images/demomap-unreal-reference.png" alt="The same camera in Unreal Engine 5.">
-      </div>
-      <span class="tag left">Unreal 5.8</span>
-      <span class="tag right">Unity 6 URP</span>
-      <div class="handle"><div class="grip">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5 4 12l5.5 5.5v-11Zm5 0v11L20 12l-5.5-5.5Z"/></svg>
-      </div></div>
-    </div>
-
-    <p class="note">
-      <b>What had to be solved.</b> Heights and layers of the Unreal Landscape became a Unity
-      Terrain with its splat maps, the grass the landscape painted became detail instances, every
-      transform was converted from centimetres and Z-up, and the exposure came from metering the
-      Unreal frame rather than from a guessed value. The Unity sky is still reading cooler and the
-      distant mountains keep more rock than grass — both are on the list.
-    </p>
-  </section>
+  <div id="shots"></div>
 
   <figure>
     <img src="images/demomap-bridge-ivy-before-after.png"
          alt="The bridge in the same map: the ivy grey in the old importer, green in the new one.">
     <figcaption>
       Not a camera pair, a fix. The ivy on the bridge was taking the colour of the ground under it
-      — the landscape tint was being applied to every plant the level painted, not only to grass.
-      Left, importer v21; right, v22.
+      The landscape tint was being applied to every plant the level painted, not only to grass.
+      Left, importer v21. Right, v22.
     </figcaption>
   </figure>
 
@@ -199,22 +201,99 @@
 
 </div>
 
-<script>
-// Every .compare becomes a drag slider. Pointer, keyboard and click all move it.
-for (const el of document.querySelectorAll('.compare')) {
+<script type="module">
+// Pairs come from images/pairs/pairs.json, written by the comparison bench
+// ("Exportar pares para a página"): both frames of a pair are photographed from the same camera,
+// so they wipe exactly. Until that file exists the page falls back to the hand-taken pair below,
+// whose framing only roughly matches, and the shot says so.
+const FALLBACK = {
+  base: 'images/',
+  pairs: [{
+    name: 'Dreamscape · DemoMap',
+    unreal: 'demomap-unreal-reference.png',
+    unity: 'demomap-unity.png',
+    note: 'Landscape rebuilt as Terrain, painted grass, lights, fog and exposure read from the PostProcessVolume.',
+    approximate: true,
+  }],
+};
+
+const shots = document.getElementById('shots');
+let swapped = false;   // false: Unity on the left of the handle, Unreal on the right.
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function render(data) {
+  const base = data.base ?? 'images/pairs/';
+  shots.innerHTML = '';
+
+  for (const p of data.pairs) {
+    const el = document.createElement('section');
+    el.className = 'shot';
+    const score = p.diff > 0
+      ? `<span class="score">mean difference ${p.diff.toFixed(1)} of 255</span>` : '';
+    el.innerHTML = `
+      <h2>${esc(p.name)}</h2>
+      <p class="sub">${esc(p.note ?? 'Same camera in both engines.')}${score}</p>
+      <div class="compare" tabindex="0" role="slider"
+           aria-label="Unity against Unreal, ${esc(p.name)}"
+           aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+        <img class="under" alt="">
+        <div class="top"><img alt=""></div>
+        <span class="tag left"></span>
+        <span class="tag right"></span>
+        <div class="handle"><div class="grip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5 4 12l5.5 5.5v-11Zm5 0v11L20 12l-5.5-5.5Z"/></svg>
+        </div></div>
+      </div>
+      ${p.approximate ? `<p class="warn"><b>Framing is approximate here.</b> These two frames were
+        taken by hand, not through the comparison bench, so the camera does not line up to the pixel.
+        Run the bench's <b>Exportar pares para a página</b> and this pair is replaced by one that
+        does.</p>` : ''}`;
+
+    const cmp = el.querySelector('.compare');
+    cmp._pair = { el: cmp, unreal: base + p.unreal, unity: base + p.unity };
+    shots.appendChild(el);
+    slider(cmp);
+  }
+  applySides();
+}
+
+// Which image is under and which is wiped over it, plus the two labels.
+function applySides() {
+  for (const cmp of document.querySelectorAll('.compare')) {
+    const p = cmp._pair;
+    const left = swapped ? 'unreal' : 'unity';
+    const right = swapped ? 'unity' : 'unreal';
+    const label = { unity: 'Unity 6 URP', unreal: 'Unreal 5.8' };
+
+    // The top layer is revealed from the left edge, so it is the left-hand engine.
+    cmp.querySelector('.under').src = p[right];
+    cmp.querySelector('.top img').src = p[left];
+    for (const [side, engine] of [['left', left], ['right', right]]) {
+      const tag = cmp.querySelector('.tag.' + side);
+      tag.textContent = label[engine];
+      tag.dataset.engine = engine;
+    }
+    cmp.dataset.left = label[left];
+    cmp.setAttribute('aria-valuetext', cmp.getAttribute('aria-valuenow') + '% ' + label[left]);
+  }
+}
+
+// Pointer, keyboard and click all move the handle.
+function slider(el) {
   let dragging = false;
 
   const set = (pct) => {
     pct = Math.max(0, Math.min(100, pct));
     el.style.setProperty('--pos', pct + '%');
     el.setAttribute('aria-valuenow', Math.round(pct));
-    el.setAttribute('aria-valuetext', Math.round(pct) + '% Unreal');
+    el.setAttribute('aria-valuetext', Math.round(pct) + '% ' + (el.dataset.left ?? ''));
   };
+  el._set = set;
 
   const fromEvent = (e) => {
     const r = el.getBoundingClientRect();
-    if (!r.width) return;
-    set(((e.clientX - r.left) / r.width) * 100);
+    if (r.width) set(((e.clientX - r.left) / r.width) * 100);
   };
 
   el.addEventListener('pointerdown', (e) => {
@@ -229,17 +308,33 @@ for (const el of document.querySelectorAll('.compare')) {
       try { el.releasePointerCapture(e.pointerId); } catch (_) {}
     });
   }
-
   el.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? 10 : 2;
-    const now = parseFloat(el.getAttribute('aria-valuenow')) || 50;
     const by = { ArrowLeft: -step, ArrowRight: step, Home: -100, End: 100 }[e.key];
     if (by === undefined) return;
     e.preventDefault();
-    set(now + by);
+    set((parseFloat(el.getAttribute('aria-valuenow')) || 50) + by);
   });
 
   set(50);
+}
+
+document.getElementById('swap').addEventListener('click', () => {
+  swapped = !swapped;
+  applySides();
+});
+document.getElementById('reset').addEventListener('click', () => {
+  for (const cmp of document.querySelectorAll('.compare')) cmp._set(50);
+});
+
+// fetch fails on file://, where the fallback pair keeps the page working from disk.
+try {
+  const r = await fetch('images/pairs/pairs.json', { cache: 'no-cache' });
+  const data = await r.json();
+  if (!r.ok || !data.pairs?.length) throw new Error('no pairs');
+  render({ base: 'images/pairs/', pairs: data.pairs });
+} catch (_) {
+  render(FALLBACK);
 }
 </script>
 </body>

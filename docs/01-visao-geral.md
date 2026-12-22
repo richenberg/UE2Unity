@@ -1,28 +1,29 @@
-# Visão geral
+# Overview
 
-## Objetivo
-Converter assets de um projeto Unreal para um projeto Unity com o mínimo de retrabalho manual, mantendo tudo organizado numa pasta.
+## Goal
+Convert the assets of an Unreal project into a Unity project with as little manual rework as
+possible, and keep the result organised in one folder.
 
-## Uso
-Uso próprio primeiro. O código deve ficar limpo o bastante para ser publicado depois.
+## Use
+Our own use comes first. The code should still be clean enough to publish afterwards.
 
-> Atenção à licença: assets do Fab podem ser convertidos para uso próprio, mas não redistribuídos.
+> Mind the licence. Fab assets can usually be converted for your own project but not redistributed.
 
-## Ambientes
-Versões em que a ferramenta foi desenvolvida e testada:
+## Environments
+The versions the tool was written and tested against:
 
-| | Versão |
+| | Version |
 |---|---|
-| Unreal (origem) | 5.8 |
-| Unity (destino) | 6000.4.4f1, URP 17.4 |
+| Unreal (source) | 5.8 |
+| Unity (target) | 6000.4.4f1, URP 17.4 |
 
-A Unreal é localizada sozinha (ver `03-arquitetura.md`). O `.uproject` de origem e o
-projeto Unity de destino são escolhidos na janela da ferramenta, em qualquer pasta.
+Unreal is located on its own, as described in `03-arquitetura.md`. The source `.uproject` and the
+target Unity project are both chosen in the tool window and can live in any folder.
 
-O projeto de origem usado nos testes é um projeto em branco com várias animações do Fab.
+The source project used in testing is an empty project with a pile of Fab animations in it.
 
-## Fora do escopo da v1
-- Lógica de AnimBlueprint e de Blueprints
-- Landscape, foliage e grass
-- Cloth, groom, partículas/Niagara
+## Out of scope for v1
+- AnimBlueprint and Blueprint logic
+- Landscape, foliage and grass
+- Cloth, groom, particles and Niagara
 - Level Sequences, SSS, tessellation, RVT

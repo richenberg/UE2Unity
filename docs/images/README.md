@@ -11,10 +11,17 @@ Side-by-side shots used in the README and in the docs.
 | `window-2-assets.png` | The second step: the Asset Registry as a tree mirroring `/Game`, with the type filters and per-folder counts. |
 | `window-3-options.png` | The third step: destination folder, rig type, root motion, notifies and dependencies. |
 
-[`docs/compare.html`](../compare.html) wipes between a pair with a drag slider. A pair has to be
-the same camera and the same resolution in both engines; `demomap-unity.png` and
-`demomap-unreal-reference.png` are the one pair that qualifies so far. To add another, drop both
-files here and copy the `.compare` block in that page.
+[`docs/compare.html`](../compare.html), published at
+<https://richenberg.github.io/UE2Unity/compare.html>, wipes between a pair with a drag slider.
+
+It reads `pairs/pairs.json`, which the comparison bench writes: open the bench asset and press
+**Exportar pares para a página**, then copy everything from `UE2Unity_Bancada/pagina/` into
+`docs/images/pairs/`. Both frames of a pair come from the same camera, with the same position, angle, horizontal field
+of view and resolution, so the two line up to the pixel and the page needs no editing to show
+them.
+
+`demomap-unity.png` and `demomap-unreal-reference.png` are the old hand-taken pair, used only while
+`pairs/` is empty. Their framing does not match and the page says so.
 
 How a shot is taken: open the converted scene, render from a fixed camera into an
 **ARGBHalf** render texture with `allowHDR` (a plain ARGB32 target clips the scene before the

@@ -1,67 +1,79 @@
 # Roadmap
 
-| Fase | Entrega | Pronto quando |
+| Phase | Delivery | Done when |
 |---|---|---|
-| 0 | Especificação (estes docs) | ✅ |
-| 1a | Scaffold do pacote UPM, localizar a Unreal, rodar o processo headless, `scan.py`, wizard | ✅ |
-| 1b | Export/import de SkeletalMesh + Humanoid | ✅ 16 skeletons (UE5 e UE4 Mannequin) |
-| 1c | AnimSequence + root motion + notifies | ✅ (curves: só nomes, valores pendentes) |
-| 1d | BlendSpace → BlendTree, Montage com seções, reimport incremental | ✅ (Montage multi-segmento usa só o 1º) |
-| 1.1 | Preview 3D no Stage | |
-| 2 | Static mesh + materiais + texturas | 🟡 import e colisão prontos; falta o comparativo visual (LODs sem asset de teste) |
-| 3 | Cenas | 🟡 Paladin_overview e LUSH DemoMap reconstruídos (Landscape → Terrain, céu, fog, exposição); pendências abaixo |
+| 0 | The specification (these docs) | ✅ |
+| 1a | UPM package scaffold, locating Unreal, running it headless, `scan.py`, the wizard | ✅ |
+| 1b | SkeletalMesh export and import, Humanoid | ✅ 16 skeletons (UE5 and UE4 Mannequin) |
+| 1c | AnimSequence, root motion, notifies | ✅ (curves: names only, values still open) |
+| 1d | BlendSpace into BlendTree, Montage with sections, incremental reimport | ✅ (a multi segment Montage uses the first only) |
+| 1.1 | 3D preview in the Stage | |
+| 2 | Static mesh, materials, textures | 🟡 import and collision done, the visual comparison is missing (no test asset for LODs) |
+| 3 | Scenes | 🟡 Paladin_overview and LUSH DemoMap rebuilt (Landscape into Terrain, sky, fog, exposure), the open items are below |
 
-## Pendências (anotadas em 2026-12-17, testando Dreamscape DemoMap)
+## Open items (written 2026-12-17, while testing the Dreamscape DemoMap)
 
-Feito (a validar com a reimportação do DemoMap): exposição fixa calculada do PostProcessVolume (EV100 → URP), grading
-(saturação, contraste, gama, ganho, vinheta), ponto de medição na mediana dos objetos (ignora > 500 m), formas básicas
-da engine (`/Engine/BasicShapes/` → primitivos), SplineMeshComponent curvada (`SplineMeshBender`), camadas de terreno
-sem textura pintadas por inclinação, exportação da esfera de céu (`env.skySphere`).
+Done, to be confirmed by reimporting the DemoMap: fixed exposure computed from the
+PostProcessVolume (EV100 into URP), grading (saturation, contrast, gamma, gain, vignette), the
+metering point at the median of the objects (ignoring anything past 500 m), the engine's basic
+shapes (`/Engine/BasicShapes/` into primitives), curved SplineMeshComponent (`SplineMeshBender`),
+terrain layers with no texture painted by slope, and the sky sphere exported as `env.skySphere`.
 
-Falta:
-- Céu: montar o skybox a partir de `env.skySphere` (material de nuvens que andam).
-- Materiais sem textura feitos de gradiente: cartões de nuvem (`M_CloudCard`), planetas (`M_Planet`, unlit translúcido).
-- Água: lago (`M_Water_Base`) e rios (`M_RiverMaster`: cores raso/fundo, espuma, normal) num shader de água de verdade.
-- Partículas Cascade (`ParticleSystemComponent`, 17 templates no DemoMap) → ParticleSystem da Unity para emissores
-  simples (sprite/malha, taxa, vida, velocidade, tamanho, cor, SubUV); listar os complexos. Niagara depois.
-- DecalActor (51 no DemoMap) → URP Decal Projector.
-- ExponentialHeightFog → névoa de altura do projeto de destino (em vez de névoa linear), quando houver uma.
-- Especular/roughness de props com ORM quando o material vai para um shader estilizado.
+Still missing:
+- Sky: build the skybox from `env.skySphere`, a material whose clouds move.
+- Materials with no texture, made of a gradient: cloud cards (`M_CloudCard`) and planets
+  (`M_Planet`, unlit translucent).
+- Water: the lake (`M_Water_Base`) and the rivers (`M_RiverMaster`, with shallow and deep colours,
+  foam and a normal) in a real water shader.
+- Cascade particles (`ParticleSystemComponent`, 17 templates in the DemoMap) into a Unity
+  ParticleSystem for simple emitters (sprite or mesh, rate, lifetime, velocity, size, colour,
+  SubUV), listing the complex ones. Niagara comes later.
+- DecalActor (51 in the DemoMap) into a URP Decal Projector.
+- ExponentialHeightFog into the target project's own height fog, where there is one, instead of
+  linear fog.
+- Specular and roughness on props with an ORM, when the material goes to a stylized shader.
 
-## Pendências (anotadas em 2026-12-03, testando LUSH_StylizedEnvironmentSet/DemoMap)
+## Open items (written 2026-12-03, while testing LUSH_StylizedEnvironmentSet/DemoMap)
 
-### Cena / folhagem
-- **InstancedFoliageActor**: na UE é um único ator (sistema de pintura de foliage); na Unity virou ~3.255
-  objetos soltos. Avaliar: (a) instâncias como Terrain Details/Trees do Terrain da Unity (pintura de
-  foliage equivalente), (b) GPU instancing via `Graphics.RenderMeshInstanced` num componente próprio,
-  ou no mínimo (c) agrupar as instâncias como filhos de um objeto por tipo de foliage.
-- **Grama ausente**: a grama da UE vem do *Landscape Grass Type* (gerada pelo material do Landscape,
-  não é foliage pintada). Exportar os Grass Types e recriar como Terrain Details.
-- **Vento em árvores e folhas**: o material da UE tem movimento leve (WPO / SimpleWind). Precisa de um
-  shader UE2Unity de folhagem com vento (família de shader, como TintMask e Water).
-- **Palmeiras quase pretas**: investigar material das folhas (MI_Palm_*_Leaf).
-- **51 objetos com desvio > 5 cm** (pior 19,8 cm) no DemoMap: investigar.
-- **Rocha automática por inclinação**: o material do Landscape aplica Cliff pela inclinação
-  (CliffFalloff/CliffMaskContrast/CliffOffset); pintar essa camada no import a partir da normal.
-- **Rochas**: RockColor e a camada de musgo por cima (TopLayerTexture) ainda não aplicados.
-- **Encostas ensolaradas claras demais**: revisar exposição/brilho do terreno.
-- **Masters estilizados com projeção no mundo** (SoStylized `M_Rock`, `M_Landscape`: textura em escala de mundo,
-  colormap, listras, matiz): URP Lit não reproduz; pedras ficam quase brancas. Assar o material na Unreal
-  (textura base por mesh) ou um shader triplanar próprio (anotado em 2026-12-17).
+### Scene and foliage
+- **InstancedFoliageActor.** In UE it is a single actor, the foliage painting system. In Unity it
+  became about 3,255 loose objects. Worth weighing: (a) instances as Terrain Details and Trees on
+  Unity's Terrain, the equivalent of foliage painting, (b) GPU instancing through
+  `Graphics.RenderMeshInstanced` in a component of our own, or at the very least (c) grouping the
+  instances as children of one object per foliage type.
+- **Grass missing.** UE's grass comes from the Landscape Grass Type, generated by the Landscape
+  material rather than painted as foliage. Export the Grass Types and recreate them as Terrain
+  Details.
+- **Wind in trees and leaves.** The UE material has a gentle movement (WPO, SimpleWind). This needs
+  a UE2Unity foliage shader with wind, as a shader family alongside TintMask and Water.
+- **Palm trees come out nearly black.** Look into the leaf material (MI_Palm_*_Leaf).
+- **51 objects off by more than 5 cm** (worst 19.8 cm) in the DemoMap. Needs investigating.
+- **Automatic rock by slope.** The Landscape material applies Cliff by slope (CliffFalloff,
+  CliffMaskContrast, CliffOffset). Paint that layer on import from the normal.
+- **Rocks.** RockColor and the moss layer on top (TopLayerTexture) are not applied yet.
+- **Sunlit slopes too bright.** Revisit the terrain's exposure and brightness.
+- **Stylized masters that project in world space** (SoStylized `M_Rock` and `M_Landscape`: a texture
+  at world scale, a colormap, stripes, hue). URP Lit cannot reproduce it and the rocks end up almost
+  white. Either bake the material in Unreal, one base texture per mesh, or write a triplanar shader
+  of our own. Noted again on 2026-12-17.
 
-### Arquivos
-- **Assets soltos na pasta Maps**: as TerrainLayers e os mask maps (`DemoMap_Landscape_Layer_*`,
-  `*_Mask.png`) e o TerrainData estão sendo gravados ao lado da cena. Mover para uma subpasta
-  (ex.: `Maps/DemoMap_Terrain/`).
+### Files
+- **Loose assets in the Maps folder.** The TerrainLayers, the mask maps
+  (`DemoMap_Landscape_Layer_*`, `*_Mask.png`) and the TerrainData are being written next to the
+  scene. Move them into a subfolder such as `Maps/DemoMap_Terrain/`.
 
 ### Export
-- **Camadas do Landscape lentas** (~7,5 min para 7 camadas a 256²): otimizar (consulta só das camadas
-  alocadas por componente) ou pular quando o Landscape não mudou (hash).
-- A Unreal dá segfault ao fechar depois de exportar o DemoMap (export conclui antes; não afeta o resultado).
+- **Landscape layers are slow,** about 7.5 minutes for 7 layers at 256 squared. Either optimise it,
+  querying only the layers allocated per component, or skip it when the Landscape has not changed,
+  by hash.
+- Unreal segfaults on exit after exporting the DemoMap. The export finishes first and the result is
+  not affected.
 
-### Materiais
-- **Água animada** (próximo item combinado): shader `UE2Unity/Water` genérico — ondas por dois normals
-  em movimento, cor por profundidade (absorção/espalhamento), espuma nas interseções, refração e
-  fresnel. Depth/Opaque Texture ligados só no `UE2Unity_RPAsset`.
-- **Saturação vermelho/roxo** (Paladin): ACES do URP vs filmic da UE; testar LUT que imita o filmic.
-- **Nuvens / sky sphere da UE**: não replicados; opção de capturar um cubemap na UE e usar como skybox.
+### Materials
+- **Animated water,** the item agreed as next: a generic `UE2Unity/Water` shader with waves from two
+  moving normals, colour by depth (absorption and scattering), foam at intersections, refraction and
+  fresnel. Depth and Opaque Texture are enabled only in `UE2Unity_RPAsset`.
+- **Red and purple saturation** (Paladin): URP's ACES against UE's filmic. Try a LUT that imitates
+  the filmic curve.
+- **UE clouds and sky sphere** are not reproduced. One option is capturing a cubemap in UE and using
+  it as the skybox.

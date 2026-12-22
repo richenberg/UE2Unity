@@ -1,23 +1,28 @@
-# Pipeline de animação (Fase 1)
+# Animation pipeline (phase 1)
 
 ## Unreal (export)
-- **SkeletalMesh:** `AssetExportTask` + `FbxExportOption`, com morph targets e sem LODs extras na v1.
-- **AnimSequence:** FBX exportado com o mesh de preview. Lê do asset:
-  - notifies (nome, tempo, duração);
-  - curves;
-  - frame rate;
-  - movimento do osso `root`, para detectar root motion.
-- **BlendSpace:** grava eixos, ranges e samples (anim + coordenadas) no manifest.
-- **Montage:** exporta como clip inteiro e grava as seções (nome, início) no manifest.
+- **SkeletalMesh:** `AssetExportTask` with `FbxExportOption`, morph targets included, no extra LODs
+  in v1.
+- **AnimSequence:** the FBX is exported with the preview mesh. From the asset it reads:
+  - notifies (name, time, duration)
+  - curves
+  - frame rate
+  - movement of the `root` bone, to detect root motion
+- **BlendSpace:** axes, ranges and samples (animation plus coordinates) go into the manifest.
+- **Montage:** exported as one whole clip, with the sections (name, start) in the manifest.
 
 ## Unity (import)
-1. **Mesh do skeleton:** `ModelImporter` com `animationType = Human` e `bakeAxisConversion`; avatar pelo mapeamento automático da Unity (fallback: `HumanBoneMap`), ou Generic.
-2. **Animações:** `Copy From Other Avatar` apontando para o avatar do skeleton. Notifies viram `AnimationEvent` (função padrão `OnUENotify(string)`). Curves viram curvas do clip.
-3. **Root motion:** se `rootMotion` estiver marcado, configura Root Transform a partir do osso root; senão, liga Bake Into Pose (Y/XZ/Rotation).
-4. **BlendSpace:** vira um `AnimatorController` com uma BlendTree 1D ou 2D com os mesmos samples.
-5. **Montage:** o clip recebe as seções como AnimationEvents `OnUESection(string)`.
+1. **Skeleton mesh:** `ModelImporter` with `animationType = Human` and `bakeAxisConversion`. The
+   avatar comes from Unity's automatic mapping, falling back to `HumanBoneMap`, or Generic.
+2. **Animations:** `Copy From Other Avatar`, pointing at the skeleton's avatar. Notifies become an
+   `AnimationEvent` (the default function is `OnUENotify(string)`). Curves become clip curves.
+3. **Root motion:** when `rootMotion` is set, Root Transform is configured from the root bone.
+   Otherwise Bake Into Pose is turned on (Y, XZ, Rotation).
+4. **BlendSpace:** becomes an `AnimatorController` holding a 1D or 2D BlendTree with the same
+   samples.
+5. **Montage:** the clip gets its sections as `OnUESection(string)` AnimationEvents.
 
-## Mapa de ossos Mannequin UE5 para Humanoid (preset)
+## UE5 Mannequin bone map to Humanoid (preset)
 | Humanoid | UE5 |
 |---|---|
 | Hips | pelvis |
@@ -25,20 +30,28 @@
 | Neck / Head | neck_01 / head |
 | LeftShoulder / LeftUpperArm / LeftLowerArm / LeftHand | clavicle_l / upperarm_l / lowerarm_l / hand_l |
 | LeftUpperLeg / LeftLowerLeg / LeftFoot / LeftToes | thigh_l / calf_l / foot_l / ball_l |
-| (espelhar `_r`) | |
-| Dedos | thumb_01..03_l, index_01..03_l, … |
+| (mirror for `_r`) | |
+| Fingers | thumb_01..03_l, index_01..03_l, … |
 
-Esqueletos de pacotes do Fab que usem outros nomes caem num fallback por heurística e o usuário revisa no Inspector.
+Skeletons from Fab packs that use other names fall through to a heuristic, and the user reviews the
+result in the Inspector.
 
-## Critério de pronto
-- O Mannequin importado tem ~1,8 m, olha para +Z e não aparece deitado nem rotacionado.
-- Uma anim de locomoção do Fab toca no Mannequin Humanoid sem pé deslizando nem rotação errada.
-- O root motion de uma anim que anda move o GameObject na distância correta.
-- Os notifies disparam no frame certo.
+## What counts as done
+- The imported Mannequin is about 1.8 m tall, faces +Z, and is neither lying down nor rotated.
+- A locomotion animation from Fab plays on the Humanoid Mannequin with no foot sliding and no wrong
+  rotation.
+- Root motion on a walking animation moves the GameObject the right distance.
+- Notifies fire on the right frame.
 
+## Verified (Manny and Unarmed Jog, 2026-12-03)
+Simulated through a PlayableGraph with root motion. Jog_Fwd faces +Z and travels 5.5 m/s along Z,
+Jog_Bwd travels -Z, the head sits at about 1.5 m. When testing an Animator offscreen in edit mode,
+set `cullingMode = AlwaysAnimate`.
 
-## Verificado (Manny + Unarmed Jog, 2026-12-03)
-Simulação via PlayableGraph com root motion: Jog_Fwd olha +Z e anda +5,5 m/s em Z; Jog_Bwd anda -Z; cabeça ~1,5 m. Atenção ao testar Animator fora da tela em edit mode: use `cullingMode = AlwaysAnimate`.
-
-## Verificado em 16 skeletons (2026-12-03)
-Uma anim de cada pacote (Lyra/Characters, Dance, FreeAnimationLibrary, Free_Interaction, Giant, Healing, Household, Kawaii UE5 e UE4, Punch UE5/UE4/legacy, RIGIPO, Restaurant, Social, Tavern, Unique): todos os Avatars válidos (52 ossos), nenhuma pose invertida, posturas coerentes (sentado, deitado, agachado). BlendSpace `BS_Idle_Walk_Run`: Speed 600/Direction 0 → 5,55 m/s para +Z; Direction 90 → direita; 180 → trás; Speed 0 → parado. Notifies do `MF_Rifle_Jog_Fwd`: 12/12 nos tempos exatos.
+## Verified across 16 skeletons (2026-12-03)
+One animation from each pack (Lyra/Characters, Dance, FreeAnimationLibrary, Free_Interaction,
+Giant, Healing, Household, Kawaii UE5 and UE4, Punch UE5/UE4/legacy, RIGIPO, Restaurant, Social,
+Tavern, Unique): every Avatar valid at 52 bones, no inverted pose, postures coherent (sitting,
+lying, crouching). BlendSpace `BS_Idle_Walk_Run`: Speed 600 with Direction 0 gives 5.55 m/s along
++Z, Direction 90 goes right, 180 goes back, Speed 0 stands still. Notifies on `MF_Rifle_Jog_Fwd`:
+12 of 12 at the exact times.

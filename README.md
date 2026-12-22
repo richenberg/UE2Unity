@@ -20,7 +20,7 @@ want, and it lands organised under `Assets/UE2Unity/`.
 **[Install](#install)**&nbsp; ·&nbsp;
 **[What converts today](#what-converts-today)**&nbsp; ·&nbsp;
 **[Documentation](docs/README.md)**&nbsp; ·&nbsp;
-**[Unreal vs Unity](docs/compare.html)**&nbsp; ·&nbsp;
+**[Unreal vs Unity](https://richenberg.github.io/UE2Unity/compare.html)**&nbsp; ·&nbsp;
 **[Discord](https://discord.gg/y8JbC4UEYw)**
 
 <table>
@@ -30,9 +30,9 @@ want, and it lands organised under `Assets/UE2Unity/`.
 <td width="33%"><img src="docs/images/window-3-options.png" alt="Step 3: the conversion options applied to every selected asset"></td>
 </tr>
 <tr>
-<td align="center"><sub><b>1. Project</b> — found for you, engine version checked</sub></td>
-<td align="center"><sub><b>2. Assets</b> — the registry as a tree, filtered by type</sub></td>
-<td align="center"><sub><b>3. Options</b> — rig, root motion, notifies, dependencies</sub></td>
+<td align="center"><sub><b>1. Project</b>, found for you, engine version checked</sub></td>
+<td align="center"><sub><b>2. Assets</b>, the registry as a tree, filtered by type</sub></td>
+<td align="center"><sub><b>3. Options</b>, rig, root motion, notifies, dependencies</sub></td>
 </tr>
 </table>
 

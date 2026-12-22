@@ -1,19 +1,28 @@
-# Bancada de comparação (Unreal × Unity)
+# The comparison bench (Unreal against Unity)
 
-Para saber se uma mudança no conversor melhora um pacote sem piorar outro.
+It answers one question: does a change to the converter improve one pack without making another
+worse.
 
-- Asset: **Create > UE2Unity > Bancada de comparação**. "Preencher com os mapas convertidos" acha as cenas debaixo de
-  cada pasta com `_ue2unity.json` (a pasta espelha `/Game`, então `.../Unreal/A/Map.unity` veio de `/Game/A/Map`).
-  "Câmeras automáticas" cria `cima`, `perto` e `contra_sol` pelo conteúdo da cena (com terreno, só o que está sobre ele).
-- **Fotos da Unreal** (`Tools~/ue/capture.py`): editor completo fora da tela, iniciado com `-ExecCmds="py capture.py"`
-  (com `-ExecutePythonScript` a 5.8 fecha logo que o script retorna, antes de qualquer tick). Põe a câmera no viewport
-  do nível (modo jogo) e tira `HighResShot`. Não usar SceneCapture2D: ela pula atores "Hidden in Scene Capture", Lumen e
-  o céu como o editor mostra (saía escura e sem montanhas). Antes de cada foto chama
-  `AutomationLibrary.finish_loading_before_screenshot()`: sem isso os shaders ainda compilando saem cinza e o
-  landscape xadrez. FOV = o do viewport (90° horizontal por padrão).
-- **Fotos da Unity**: abre cada cena, câmera temporária HDR (ARGBHalf) com pós-processamento, `allowAsyncCompilation`
-  desligado, converte para sRGB.
-- **Comparar**: `grades/` (Unreal à esquerda, Unity à direita), `relatorio.csv` (brilho, razão, diferença média 0–255,
-  cor média) e `historico.csv` (uma linha por rodada, diferença por mapa: menor = mais parecido).
-- Regra de uso: toda mudança no importador → reimportar os mapas → "Fotos da Unity + comparar" → só fica se nenhum mapa
-  piorar no histórico.
+- The asset: **Create > UE2Unity > Bancada de comparação**. "Preencher com os mapas convertidos"
+  finds the scenes under every folder holding a `_ue2unity.json` (that folder mirrors `/Game`, so
+  `.../Unreal/A/Map.unity` came from `/Game/A/Map`). "Câmeras automáticas" creates `cima`, `perto`
+  and `contra_sol` from what is in the scene (where there is terrain, only what stands on it).
+- **Unreal photos** (`Tools~/ue/capture.py`): the full editor offscreen, started with
+  `-ExecCmds="py capture.py"`. With `-ExecutePythonScript`, 5.8 closes as soon as the script
+  returns, before a single tick. It puts the camera in the level viewport, in game mode, and takes
+  a `HighResShot`. Do not use SceneCapture2D: it skips actors marked "Hidden in Scene Capture",
+  and it misses Lumen and the sky as the editor shows them, so the frame came out dark and without
+  mountains. Before each photo it calls `AutomationLibrary.finish_loading_before_screenshot()`.
+  Without that, shaders still compiling come out grey and the landscape checkered. The FOV is the
+  viewport's, 90 degrees horizontal by default.
+- **Unity photos**: open each scene, use a temporary HDR camera (ARGBHalf) with post-processing,
+  turn `allowAsyncCompilation` off, then convert to sRGB.
+- **Compare**: `grades/` (Unreal on the left, Unity on the right), `relatorio.csv` (brightness,
+  ratio, mean difference from 0 to 255, average colour) and `historico.csv` (one line per run, the
+  difference per map, where lower means closer).
+- **Exportar pares para a página**: writes `pagina/`, both photos of every camera as JPEG plus
+  `pairs.json`. Copied into the repository's `docs/images/pairs/`, it becomes one slider per camera
+  in [`compare.html`](compare.html). Both sides come from the same camera, so the wipe lines up
+  exactly. It warns in the Console if the two sides come out at different sizes.
+- The rule: every change to the importer, reimport the maps, run "Fotos da Unity + comparar", and
+  keep the change only if no map got worse in the history.

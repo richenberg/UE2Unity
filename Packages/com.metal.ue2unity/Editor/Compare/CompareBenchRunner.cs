@@ -544,6 +544,55 @@ namespace UE2Unity.Editor.Compare
             return res;
         }
 
+        // ---------------------------------------------------------------- pairs for the web page
+
+        public static string PairsDir(CompareBench b) => Path.Combine(Root(b), "pagina");
+
+        [Serializable] class WebPair { public string name, map, shot, unreal, unity; public int width, height; public float diff; }
+        [Serializable] class WebPairs { public string generated; public List<WebPair> pairs = new(); }
+
+        /// <summary>
+        /// Writes pagina/: both photos of every shot as JPEG plus pairs.json, which docs/compare.html
+        /// turns into one slider per shot. Both frames come from the same camera, so they wipe exactly.
+        /// </summary>
+        public static int ExportPairs(CompareBench b, List<ShotResult> results = null)
+        {
+            var dir = PairsDir(b);
+            Directory.CreateDirectory(dir);
+            var all = new WebPairs { generated = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
+
+            foreach (var (m, sh) in Shots(b))
+            {
+                var f = FileName(m, sh);
+                var ue = Load(Path.Combine(UnrealDir(b), f + ".png"));
+                var un = Load(Path.Combine(UnityDir(b), f + ".png"));
+                if (ue == null || un == null)
+                {
+                    Debug.LogWarning($"[Bancada] Sem par para {f}: falta a foto {(ue == null ? "da Unreal" : "da Unity")}.");
+                    if (ue) Object.DestroyImmediate(ue); if (un) Object.DestroyImmediate(un);
+                    continue;
+                }
+                // The page lays one over the other, so a pair of different sizes would not line up.
+                if (ue.width != un.width || ue.height != un.height)
+                    Debug.LogWarning($"[Bancada] {f}: Unreal {ue.width}x{ue.height} e Unity {un.width}x{un.height} " +
+                                     "têm tamanhos diferentes; refotografe os dois lados com a mesma bancada.");
+
+                File.WriteAllBytes(Path.Combine(dir, f + "-unreal.jpg"), ue.EncodeToJPG(92));
+                File.WriteAllBytes(Path.Combine(dir, f + "-unity.jpg"), un.EncodeToJPG(92));
+                var r = results?.FirstOrDefault(x => x.map == m.Name && x.shot == sh.name);
+                all.pairs.Add(new WebPair
+                {
+                    name = m.Name + " · " + sh.name, map = m.Name, shot = sh.name,
+                    unreal = f + "-unreal.jpg", unity = f + "-unity.jpg",
+                    width = ue.width, height = ue.height, diff = r?.diff ?? -1f,
+                });
+                Object.DestroyImmediate(ue); Object.DestroyImmediate(un);
+            }
+
+            File.WriteAllText(Path.Combine(dir, "pairs.json"), JsonUtility.ToJson(all, true), Encoding.UTF8);
+            return all.pairs.Count;
+        }
+
         static Color Avg(Vector3 v) => new(v.x / 255f, v.y / 255f, v.z / 255f);
 
         static void WriteReport(CompareBench b, List<ShotResult> res, string runLabel)
