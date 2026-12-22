@@ -11,6 +11,11 @@ Side-by-side shots used in the README and in the docs.
 | `window-2-assets.png` | The second step: the Asset Registry as a tree mirroring `/Game`, with the type filters and per-folder counts. |
 | `window-3-options.png` | The third step: destination folder, rig type, root motion, notifies and dependencies. |
 
+[`docs/compare.html`](../compare.html) wipes between a pair with a drag slider. A pair has to be
+the same camera and the same resolution in both engines; `demomap-unity.png` and
+`demomap-unreal-reference.png` are the one pair that qualifies so far. To add another, drop both
+files here and copy the `.compare` block in that page.
+
 How a shot is taken: open the converted scene, render from a fixed camera into an
 **ARGBHalf** render texture with `allowHDR` (a plain ARGB32 target clips the scene before the
 fixed exposure and everything comes out flat and dark), then convert to sRGB.

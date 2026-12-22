@@ -20,6 +20,7 @@ want, and it lands organised under `Assets/UE2Unity/`.
 **[Install](#install)**&nbsp; ·&nbsp;
 **[What converts today](#what-converts-today)**&nbsp; ·&nbsp;
 **[Documentation](docs/README.md)**&nbsp; ·&nbsp;
+**[Unreal vs Unity](docs/compare.html)**&nbsp; ·&nbsp;
 **[Discord](https://discord.gg/y8JbC4UEYw)**
 
 <table>

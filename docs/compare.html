@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UE2Unity — Unreal against Unity</title>
+<meta name="claude:search" content="A before and after gallery for UE2Unity, the tool that rebuilds Unreal Engine 5 assets inside Unity 6. Each shot is a drag slider: the Unreal frame on the left of the handle, the same camera in Unity on the right, so you can wipe between them. Dark page, one slider per scene, with a note on what the converter had to solve. Like a photo comparison slider or an image wipe.">
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --line: #262d38;
+    --ink: #ecece0;
+    --muted: #9aa4b2;
+    --ue: #8ea8c3;
+    --unity: #04ebfb;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    padding: 0 20px 72px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.6 ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; }
+
+  header { padding: 56px 0 8px; text-align: center; }
+  header img { width: 96px; height: 96px; }
+  h1 { font-size: 2rem; margin: 14px 0 6px; letter-spacing: -0.02em; }
+  header p { color: var(--muted); margin: 0 auto; max-width: 56ch; }
+  header a { color: var(--unity); }
+
+  .shot { margin: 56px 0 0; }
+  .shot h2 { font-size: 1.15rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .shot .sub { color: var(--muted); font-size: 0.92rem; margin: 0 0 16px; }
+
+  /* The slider. Both images are the same size and the same camera. */
+  .compare {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #000;
+    touch-action: pan-y;
+    cursor: ew-resize;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .compare:focus-visible { outline: 2px solid var(--unity); outline-offset: 3px; }
+  .compare img {
+    display: block;
+    width: 100%;
+    height: auto;
+    pointer-events: none;
+  }
+  /* The second image sits on top, revealed from the left edge. */
+  .compare .top {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    overflow: hidden;
+    clip-path: inset(0 calc(100% - var(--pos, 50%)) 0 0);
+  }
+  .compare .top img { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  .compare .handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--pos, 50%);
+    width: 2px;
+    margin-left: -1px;
+    background: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
+  .compare .grip {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 40px;
+    height: 40px;
+    margin: -20px 0 0 -20px;
+    border-radius: 50%;
+    background: rgba(14, 17, 22, 0.78);
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(2px);
+    display: grid;
+    place-items: center;
+  }
+  .grip svg { width: 22px; height: 22px; fill: #fff; }
+
+  .compare .tag {
+    position: absolute;
+    top: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: rgba(14, 17, 22, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    pointer-events: none;
+  }
+  .compare .tag.left { left: 12px; color: var(--ue); }
+  .compare .tag.right { right: 12px; color: var(--unity); }
+
+  .note {
+    margin: 14px 0 0;
+    padding: 14px 16px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--unity);
+    border-radius: 0 8px 8px 0;
+    color: var(--muted);
+    font-size: 0.93rem;
+  }
+  .note b { color: var(--ink); font-weight: 600; }
+
+  figure { margin: 56px 0 0; }
+  figure img { width: 100%; border: 1px solid var(--line); border-radius: 10px; display: block; }
+  figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
+
+  footer {
+    margin-top: 72px;
+    padding-top: 24px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 0.85rem;
+    text-align: center;
+  }
+  footer a { color: var(--unity); }
+
+  @media (max-width: 560px) {
+    header { padding-top: 36px; }
+    h1 { font-size: 1.5rem; }
+    .compare .tag { font-size: 0.64rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <img src="brand/ue2u-icon-256.png" alt="">
+    <h1>Unreal on the left, Unity on the right</h1>
+    <p>
+      Every pair below is one camera, rendered in Unreal Engine 5 and then in
+      Unity 6 URP after <a href="https://github.com/richenberg/UE2Unity">UE2Unity</a>
+      converted the level. Drag the handle, or use the arrow keys.
+    </p>
+  </header>
+
+  <section class="shot">
+    <h2>Dreamscape — DemoMap</h2>
+    <p class="sub">Landscape rebuilt as Terrain, painted grass, lights, fog and exposure read from the PostProcessVolume.</p>
+
+    <div class="compare" tabindex="0" role="slider"
+         aria-label="Unreal against Unity, DemoMap"
+         aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"
+         aria-valuetext="50% Unreal">
+      <img src="images/demomap-unity.png" alt="The DemoMap in Unity 6 URP after conversion.">
+      <div class="top">
+        <img src="images/demomap-unreal-reference.png" alt="The same camera in Unreal Engine 5.">
+      </div>
+      <span class="tag left">Unreal 5.8</span>
+      <span class="tag right">Unity 6 URP</span>
+      <div class="handle"><div class="grip">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5 4 12l5.5 5.5v-11Zm5 0v11L20 12l-5.5-5.5Z"/></svg>
+      </div></div>
+    </div>
+
+    <p class="note">
+      <b>What had to be solved.</b> Heights and layers of the Unreal Landscape became a Unity
+      Terrain with its splat maps, the grass the landscape painted became detail instances, every
+      transform was converted from centimetres and Z-up, and the exposure came from metering the
+      Unreal frame rather than from a guessed value. The Unity sky is still reading cooler and the
+      distant mountains keep more rock than grass — both are on the list.
+    </p>
+  </section>
+
+  <figure>
+    <img src="images/demomap-bridge-ivy-before-after.png"
+         alt="The bridge in the same map: the ivy grey in the old importer, green in the new one.">
+    <figcaption>
+      Not a camera pair, a fix. The ivy on the bridge was taking the colour of the ground under it
+      — the landscape tint was being applied to every plant the level painted, not only to grass.
+      Left, importer v21; right, v22.
+    </figcaption>
+  </figure>
+
+  <footer>
+    <a href="https://github.com/richenberg/UE2Unity">UE2Unity on GitHub</a> ·
+    MIT licensed · Unreal Engine and Unity are trademarks of their respective owners.
+  </footer>
+
+</div>
+
+<script>
+// Every .compare becomes a drag slider. Pointer, keyboard and click all move it.
+for (const el of document.querySelectorAll('.compare')) {
+  let dragging = false;
+
+  const set = (pct) => {
+    pct = Math.max(0, Math.min(100, pct));
+    el.style.setProperty('--pos', pct + '%');
+    el.setAttribute('aria-valuenow', Math.round(pct));
+    el.setAttribute('aria-valuetext', Math.round(pct) + '% Unreal');
+  };
+
+  const fromEvent = (e) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return;
+    set(((e.clientX - r.left) / r.width) * 100);
+  };
+
+  el.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    el.setPointerCapture(e.pointerId);
+    fromEvent(e);
+  });
+  el.addEventListener('pointermove', (e) => { if (dragging) fromEvent(e); });
+  for (const type of ['pointerup', 'pointercancel']) {
+    el.addEventListener(type, (e) => {
+      dragging = false;
+      try { el.releasePointerCapture(e.pointerId); } catch (_) {}
+    });
+  }
+
+  el.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 10 : 2;
+    const now = parseFloat(el.getAttribute('aria-valuenow')) || 50;
+    const by = { ArrowLeft: -step, ArrowRight: step, Home: -100, End: 100 }[e.key];
+    if (by === undefined) return;
+    e.preventDefault();
+    set(now + by);
+  });
+
+  set(50);
+}
+</script>
+</body>
+</html>
