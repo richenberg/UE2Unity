@@ -112,7 +112,7 @@
     display: grid;
     place-items: center;
   }
-  .grip svg { width: 22px; height: 22px; fill: #fff; }
+  .grip svg { width: 22px; height: 22px; }
 
   .compare .tag {
     position: absolute;
@@ -127,10 +127,18 @@
     border: 1px solid rgba(255, 255, 255, 0.14);
     pointer-events: none;
   }
-  .compare .tag.left { left: 12px; }
-  .compare .tag.right { right: 12px; }
-  .tag[data-engine="unity"] { color: var(--unity); }
-  .tag[data-engine="unreal"] { color: var(--ue); }
+  .compare .tag { transition: opacity 120ms linear; }
+  .compare .tag.left { right: calc(100% - var(--pos, 50%) + 10px); }
+  .compare .tag.right { left: calc(var(--pos, 50%) + 10px); }
+  .compare[data-narrow="left"] .tag.left,
+  .compare[data-narrow="right"] .tag.right { opacity: 0; }
+  .tag[data-engine="unity"] { color: var(--unity); border-color: color-mix(in srgb, var(--unity) 45%, transparent); }
+  .tag[data-engine="unreal"] { color: var(--ue); border-color: color-mix(in srgb, var(--ue) 45%, transparent); }
+
+  /* A key that follows the swap, so the colours mean one thing on the whole page. */
+  .key { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.85rem; }
+  .key b { font-weight: 600; }
+  .key .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
   .note, .warn {
     margin: 14px 0 0;
@@ -180,6 +188,9 @@
       <button id="swap">Swap sides</button>
       <button id="reset">Centre every handle</button>
     </div>
+    <div class="bar">
+      <span class="key" id="key"></span>
+    </div>
   </header>
 
   <div id="shots"></div>
@@ -188,9 +199,9 @@
     <img src="images/demomap-bridge-ivy-before-after.png"
          alt="The bridge in the same map: the ivy grey in the old importer, green in the new one.">
     <figcaption>
-      Not a camera pair, a fix. The ivy on the bridge was taking the colour of the ground under it
-      The landscape tint was being applied to every plant the level painted, not only to grass.
-      Left, importer v21. Right, v22.
+      Not a camera pair, a fix. The ivy on the bridge was taking the colour of the ground under it,
+      because the landscape tint was being applied to every plant the level painted, not only to
+      the grass. Importer v21, then v22, then the Unreal original.
     </figcaption>
   </figure>
 
@@ -242,7 +253,10 @@ function render(data) {
         <span class="tag left"></span>
         <span class="tag right"></span>
         <div class="handle"><div class="grip">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5 4 12l5.5 5.5v-11Zm5 0v11L20 12l-5.5-5.5Z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="arrow-left" d="M9.5 6.5 4 12l5.5 5.5v-11Z"/>
+            <path class="arrow-right" d="M14.5 6.5v11L20 12l-5.5-5.5Z"/>
+          </svg>
         </div></div>
       </div>
       ${p.approximate ? `<p class="warn"><b>Framing is approximate here.</b> These two frames were
@@ -259,12 +273,18 @@ function render(data) {
 }
 
 // Which image is under and which is wiped over it, plus the two labels.
+const label = { unity: 'Unity 6 URP', unreal: 'Unreal 5.8' };
+const colour = { unity: '#04ebfb', unreal: '#8ea8c3' };
+
 function applySides() {
+  const left = swapped ? 'unreal' : 'unity';
+  const right = swapped ? 'unity' : 'unreal';
+  document.getElementById('key').innerHTML =
+    `<span class="dot" style="background:${colour[left]}"></span><b>${label[left]}</b> left of the handle` +
+    `<span class="dot" style="background:${colour[right]}; margin-left:10px"></span><b>${label[right]}</b> right of it`;
+
   for (const cmp of document.querySelectorAll('.compare')) {
     const p = cmp._pair;
-    const left = swapped ? 'unreal' : 'unity';
-    const right = swapped ? 'unity' : 'unreal';
-    const label = { unity: 'Unity 6 URP', unreal: 'Unreal 5.8' };
 
     // The top layer is revealed from the left edge, so it is the left-hand engine.
     cmp.querySelector('.under').src = p[right];
@@ -273,6 +293,7 @@ function applySides() {
       const tag = cmp.querySelector('.tag.' + side);
       tag.textContent = label[engine];
       tag.dataset.engine = engine;
+      cmp.querySelector('.arrow-' + side).style.fill = colour[engine];
     }
     cmp.dataset.left = label[left];
     cmp.setAttribute('aria-valuetext', cmp.getAttribute('aria-valuenow') + '% ' + label[left]);
@@ -286,6 +307,7 @@ function slider(el) {
   const set = (pct) => {
     pct = Math.max(0, Math.min(100, pct));
     el.style.setProperty('--pos', pct + '%');
+    el.dataset.narrow = pct < 22 ? 'left' : pct > 78 ? 'right' : '';
     el.setAttribute('aria-valuenow', Math.round(pct));
     el.setAttribute('aria-valuetext', Math.round(pct) + '% ' + (el.dataset.left ?? ''));
   };
