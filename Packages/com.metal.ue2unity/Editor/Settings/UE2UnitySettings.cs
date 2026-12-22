@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -37,6 +37,12 @@ namespace UE2Unity.Editor.Settings
         // Lumen / distance-field AO under trees and in valleys. Unity's ambient sees only the bare skybox, so it is
         // scaled by this factor (0-1). 0.45 matched the Dreamscape DemoMap side by side.
         [Range(0f, 1f)] public float skyOcclusion = 0.45f;
+
+        // Plant masters blend into the landscape colour over a short skirt at the foot of the plant ("Virtual Texture
+        // Coverage"), not over the whole plant: a 90 cm flower whose petals took the ground colour reads as bare
+        // grass. Height (m) above the pivot over which that blend fades out. 0.15 matched the Dreamscape DemoMap
+        // (flowers and weeds visible, foot still merged with the ground).
+        [Range(0.01f, 1f)] public float plantBlendHeight = 0.15f;
 
         public void SetProject(string path)
         {

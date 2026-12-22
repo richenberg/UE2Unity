@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -318,10 +318,11 @@ namespace UE2Unity.Editor.Import
             bool cloud = cloudTex != null && cloudCol?.value is { Length: >= 3 };
             // Grass master: switch on by default; plants master: off by default (switches come from newer manifests).
             float vt = 0f;
+            bool vtFoot = false;   // plants master: the blend is a short skirt at the foot, not the whole plant
             var vtGrad = a.scalars?.FirstOrDefault(x => Has(x.name, "vtgradient"));
             var vtCov = a.scalars?.FirstOrDefault(x => Has(x.name, "virtualtexturecoverage"));
             if (vtGrad != null && Switch(a, true, "virtualtextureenabled")) vt = vtGrad.value;
-            else if (vtCov != null && Switch(a, false, "virtualtexturingblend")) vt = vtCov.value;
+            else if (vtCov != null && Switch(a, false, "virtualtexturingblend")) { vt = vtCov.value; vtFoot = true; }
             // Whole plant painted by the landscape under it (Orasot M_Grass). Older manifests have no flag: no colour
             // parameter at all plus a "Top Brightness" scalar is the same graph.
             bool fromLandscape = a.baseColorFromLandscape ||
@@ -342,6 +343,16 @@ namespace UE2Unity.Editor.Import
                 mat.SetVector("_CloudSpeed", sp?.value is { Length: >= 2 } ? new Vector4(sp.value[0], sp.value[1], 0, 0) : Vector4.zero);
             }
             if (mat.HasProperty("_TerrainBlend")) mat.SetFloat("_TerrainBlend", vt);
+            if (vtFoot && vt > 0 && mat.HasProperty("_TerrainBlendHeight"))
+            {
+                // Grass master ("VT Gradient") fades over the whole blade, so its height is the mesh height
+                // (FitPlantHeights). The plants master ("Virtual Texture Coverage") only hides the cut at the foot:
+                // spreading it over the whole plant painted flowers, weeds and leaf cards with the ground colour and
+                // the meadow read as empty grass. Fixed skirt instead, and FitPlantHeights leaves these alone.
+                mat.SetFloat("_TerrainBlendHeight",
+                    UE2Unity.Editor.Settings.UE2UnitySettings.instance.plantBlendHeight);
+                FootBlendMaterials.Add(mat);
+            }
             if (fromLandscape && mat.HasProperty("_TerrainTint"))
             {
                 mat.SetFloat("_TerrainTint", 1f);
@@ -359,6 +370,9 @@ namespace UE2Unity.Editor.Import
         /// top of the tallest mesh using the material. Without it the shader falls back to the texture's V, which is
         /// only right for whole grass blades (atlases put petals mid-texture and the whole flower took the ground colour).
         /// </summary>
+        /// <summary>Materials whose landscape blend is a fixed skirt at the foot (plants master): keep their height.</summary>
+        static readonly HashSet<Material> FootBlendMaterials = new();
+
         public static void FitPlantHeights(IEnumerable<string> modelPaths, ImportReport report)
         {
             var height = new Dictionary<Material, float>();
@@ -373,7 +387,8 @@ namespace UE2Unity.Editor.Import
                     if (r == null || mf.sharedMesh == null) continue;
                     float top = mf.sharedMesh.bounds.max.y;
                     foreach (var m in r.sharedMaterials)
-                        if (m != null && m.HasProperty("_TerrainBlendHeight") && m.HasProperty("_TerrainBlend") &&
+                        if (m != null && !FootBlendMaterials.Contains(m) &&
+                            m.HasProperty("_TerrainBlendHeight") && m.HasProperty("_TerrainBlend") &&
                             (m.GetFloat("_TerrainBlend") > 0 || (m.HasProperty("_TerrainTint") && m.GetFloat("_TerrainTint") > 0)))
                         {
                             seen.Add(m);
