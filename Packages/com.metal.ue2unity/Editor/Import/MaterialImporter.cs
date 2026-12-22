@@ -362,6 +362,7 @@ namespace UE2Unity.Editor.Import
         public static void FitPlantHeights(IEnumerable<string> modelPaths, ImportReport report)
         {
             var height = new Dictionary<Material, float>();
+            var seen = new HashSet<Material>();
             foreach (var path in modelPaths.Distinct())
             {
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
@@ -374,16 +375,29 @@ namespace UE2Unity.Editor.Import
                     foreach (var m in r.sharedMaterials)
                         if (m != null && m.HasProperty("_TerrainBlendHeight") && m.HasProperty("_TerrainBlend") &&
                             (m.GetFloat("_TerrainBlend") > 0 || (m.HasProperty("_TerrainTint") && m.GetFloat("_TerrainTint") > 0)))
+                        {
+                            seen.Add(m);
                             height[m] = Mathf.Max(height.TryGetValue(m, out var h) ? h : 0f, top);
+                        }
                 }
             }
-            foreach (var kv in height)
+            int off = 0, set = 0;
+            foreach (var m in seen)
             {
-                if (kv.Value <= 0) continue;
-                kv.Key.SetFloat("_TerrainBlendHeight", kv.Value);
-                EditorUtility.SetDirty(kv.Key);
+                float top = height.TryGetValue(m, out var h) ? h : 0f;
+                if (top > 0) { m.SetFloat("_TerrainBlendHeight", top); set++; }
+                else if (m.GetFloat("_TerrainBlend") > 0)
+                {
+                    // The mesh does not grow upwards from its pivot (ivy and other things that hang): there is no
+                    // bottom-up gradient to blend along, and the texture's V is meaningless on an atlas. Falling back
+                    // to V painted whole plants with the ground colour (Dreamscape MI_Vines_Slow went brown on a
+                    // bridge over water). No height, no blend.
+                    m.SetFloat("_TerrainBlend", 0f); off++;
+                }
+                EditorUtility.SetDirty(m);
             }
-            if (height.Count > 0) report.Info($"Landscape-colour blend: plant height set on {height.Count} materials.");
+            if (set > 0) report.Info($"Landscape-colour blend: plant height set on {set} materials.");
+            if (off > 0) report.Info($"Landscape-colour blend turned off on {off} materials that do not grow up from their pivot (hanging plants).");
         }
 
         /// <summary>UE emissive / luminance -> Unity value under the fixed-exposure mapping (see SceneImporter.FixedExposureEv).</summary>
