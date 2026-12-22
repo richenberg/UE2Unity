@@ -20,8 +20,13 @@ It reads `pairs/pairs.json`, which the comparison bench writes: open the bench a
 of view and resolution, so the two line up to the pixel and the page needs no editing to show
 them.
 
-`demomap-unity.png` and `demomap-unreal-reference.png` are the old hand-taken pair, used only while
-`pairs/` is empty. Their framing does not match and the page says so.
+`pairs/` holds six of the 22 pairs the bench photographed on 2026-12-18, at 1280x720: the
+Dreamscape DemoMap and its prop showcase, two Orasot landscapes, the grass at ground level, and the
+SoStylized rock spires, which is the one that still comes out wrong. The `note` field of each entry
+is written by hand and says what the shot shows. The bench leaves it empty.
+
+`demomap-unity.png` and `demomap-unreal-reference.png` are the old hand-taken pair. The page falls
+back to them only when `pairs/` is missing, and marks their framing as approximate.
 
 How a shot is taken: open the converted scene, render from a fixed camera into an
 **ARGBHalf** render texture with `allowHDR` (a plain ARGB32 target clips the scene before the

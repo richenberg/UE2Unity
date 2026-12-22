@@ -548,7 +548,8 @@ namespace UE2Unity.Editor.Compare
 
         public static string PairsDir(CompareBench b) => Path.Combine(Root(b), "pagina");
 
-        [Serializable] class WebPair { public string name, map, shot, unreal, unity; public int width, height; public float diff; }
+        // note is written by hand in pairs.json, to say what the shot shows. The bench leaves it empty.
+        [Serializable] class WebPair { public string name, map, shot, note, unreal, unity; public int width, height; public float diff; }
         [Serializable] class WebPairs { public string generated; public List<WebPair> pairs = new(); }
 
         /// <summary>
@@ -582,7 +583,7 @@ namespace UE2Unity.Editor.Compare
                 var r = results?.FirstOrDefault(x => x.map == m.Name && x.shot == sh.name);
                 all.pairs.Add(new WebPair
                 {
-                    name = m.Name + " · " + sh.name, map = m.Name, shot = sh.name,
+                    name = m.Name + " · " + sh.name, map = m.Name, shot = sh.name, note = "",
                     unreal = f + "-unreal.jpg", unity = f + "-unity.jpg",
                     width = ue.width, height = ue.height, diff = r?.diff ?? -1f,
                 });

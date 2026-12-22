@@ -1,0 +1,71 @@
+{
+  "generated": "2026-12-18 16:18",
+  "pairs": [
+    {
+      "name": "Dreamscape, DemoMap",
+      "map": "DemoMap",
+      "shot": "classica",
+      "note": "Landscape rebuilt as Terrain, painted grass, lights, fog and exposure read from the PostProcessVolume.",
+      "unreal": "DemoMap_classica-unreal.jpg",
+      "unity": "DemoMap_classica-unity.jpg",
+      "width": 1280,
+      "height": 720,
+      "diff": 30.759
+    },
+    {
+      "name": "Dreamscape, prop showcase",
+      "map": "Showcase",
+      "shot": "cima",
+      "note": "Every prop of the pack on one grid: meshes, materials, packed masks and collision.",
+      "unreal": "Showcase_cima-unreal.jpg",
+      "unity": "Showcase_cima-unity.jpg",
+      "width": 1280,
+      "height": 720,
+      "diff": 29.958
+    },
+    {
+      "name": "Orasot, low poly landscape",
+      "map": "M_LowPoly2_Showcase",
+      "shot": "cima",
+      "note": "A terrain with seven painted layers, trees and water, converted whole.",
+      "unreal": "M_LowPoly2_Showcase_cima-unreal.jpg",
+      "unity": "M_LowPoly2_Showcase_cima-unity.jpg",
+      "width": 1280,
+      "height": 720,
+      "diff": 39.354
+    },
+    {
+      "name": "Orasot, stylized forest",
+      "map": "M_StylizedForestLandscape_Showcase",
+      "shot": "cima",
+      "note": "Foliage and terrain layers. The Unity sky still reads brighter than Unreal's.",
+      "unreal": "M_StylizedForestLandscape_Showcase_cima-unreal.jpg",
+      "unity": "M_StylizedForestLandscape_Showcase_cima-unity.jpg",
+      "width": 1280,
+      "height": 720,
+      "diff": 36.985
+    },
+    {
+      "name": "Dreamscape, ground level",
+      "map": "DemoMap",
+      "shot": "perto",
+      "note": "Close to the grass the landscape paints. The red flowers are still missing on the Unity side.",
+      "unreal": "DemoMap_perto-unreal.jpg",
+      "unity": "DemoMap_perto-unity.jpg",
+      "width": 1280,
+      "height": 720,
+      "diff": 31.275
+    },
+    {
+      "name": "SoStylized, rock spires",
+      "map": "Demonstration_RocksSpire",
+      "shot": "perto",
+      "note": "The one that is still wrong. This master projects its texture in world space and mixes a colormap, stripes and hue, which URP Lit cannot reproduce, so the rock comes out almost white. Baking the material in Unreal is the way out.",
+      "unreal": "Demonstration_RocksSpire_perto-unreal.jpg",
+      "unity": "Demonstration_RocksSpire_perto-unity.jpg",
+      "width": 1280,
+      "height": 720,
+      "diff": 43.144
+    }
+  ]
+}
