@@ -17,7 +17,7 @@
 4. **BlendSpace:** vira um `AnimatorController` com uma BlendTree 1D ou 2D com os mesmos samples.
 5. **Montage:** o clip recebe as seções como AnimationEvents `OnUESection(string)`.
 
-## Mapa de ossos Mannequin UE5 â†’ Humanoid (preset)
+## Mapa de ossos Mannequin UE5 para Humanoid (preset)
 | Humanoid | UE5 |
 |---|---|
 | Hips | pelvis |
@@ -38,7 +38,7 @@ Esqueletos de pacotes do Fab que usem outros nomes caem num fallback por heurís
 
 
 ## Verificado (Manny + Unarmed Jog, 2026-12-03)
-Simula��o via PlayableGraph com root motion: Jog_Fwd olha +Z e anda +5,5 m/s em Z; Jog_Bwd anda -Z; cabe�a ~1,5 m. Aten��o ao testar Animator fora da tela em edit mode: use `cullingMode = AlwaysAnimate`.
+Simulação via PlayableGraph com root motion: Jog_Fwd olha +Z e anda +5,5 m/s em Z; Jog_Bwd anda -Z; cabeça ~1,5 m. Atenção ao testar Animator fora da tela em edit mode: use `cullingMode = AlwaysAnimate`.
 
 ## Verificado em 16 skeletons (2026-12-03)
 Uma anim de cada pacote (Lyra/Characters, Dance, FreeAnimationLibrary, Free_Interaction, Giant, Healing, Household, Kawaii UE5 e UE4, Punch UE5/UE4/legacy, RIGIPO, Restaurant, Social, Tavern, Unique): todos os Avatars válidos (52 ossos), nenhuma pose invertida, posturas coerentes (sentado, deitado, agachado). BlendSpace `BS_Idle_Walk_Run`: Speed 600/Direction 0 → 5,55 m/s para +Z; Direction 90 → direita; 180 → trás; Speed 0 → parado. Notifies do `MF_Rifle_Jog_Fwd`: 12/12 nos tempos exatos.

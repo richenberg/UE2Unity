@@ -9,12 +9,17 @@ Uso próprio primeiro. O código deve ficar limpo o bastante para ser publicado 
 > Atenção à licença: assets do Fab podem ser convertidos para uso próprio, mas não redistribuídos.
 
 ## Ambientes
-| | Caminho | Versão |
-|---|---|---|
-| Unreal (origem) | `D:\Users\metal\documents\Unreal Projects\Export\Export.uproject` | UE 5.8 (`E:\Games\UE_5.8`) |
-| Unity (destino) | `D:\Users\metal\documents\My Unity Projects\GuildGuilt` | 6000.4.4f1, URP 17.4 |
+Versões em que a ferramenta foi desenvolvida e testada:
 
-O projeto Export é um projeto em branco com várias animações do Fab.
+| | Versão |
+|---|---|
+| Unreal (origem) | 5.8 |
+| Unity (destino) | 6000.4.4f1, URP 17.4 |
+
+A Unreal é localizada sozinha (ver `03-arquitetura.md`); o `.uproject` de origem e o
+projeto Unity de destino são escolhidos na janela da ferramenta, em qualquer pasta.
+
+O projeto de origem usado nos testes é um projeto em branco com várias animações do Fab.
 
 ## Fora do escopo da v1
 - Lógica de AnimBlueprint e de Blueprints

@@ -23,7 +23,7 @@
 
 ## Testes
 - Testes EditMode em `Tests/Editor`, com fixtures de manifest e FBXs pequenos.
-- Para cada fase, um checklist manual de "critério de pronto" usando os projetos Export → GuildGuilt.
+- Para cada fase, um checklist manual de "critério de pronto" rodando a conversão de ponta a ponta num projeto Unreal de origem real.
 
 ## Git
 - Commits pequenos, em inglês e no imperativo (`Add anim notify import`).

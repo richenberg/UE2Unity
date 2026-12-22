@@ -1,0 +1,78 @@
+name: Something does not convert
+description: An asset fails, or lands in Unity looking wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not attach assets you did not make.** Marketplace, Fab and Quixel
+        content cannot be redistributed, and a public issue is redistribution.
+        Describe the asset, or rebuild a minimal one in a blank project.
+  - type: input
+    id: unreal
+    attributes:
+      label: Unreal version
+      placeholder: "5.8.0"
+    validations:
+      required: true
+  - type: input
+    id: unity
+    attributes:
+      label: Unity and URP version
+      placeholder: "6000.4.4f1, URP 17.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where it goes wrong
+      options:
+        - Scan, the asset list
+        - Export, the Unreal side
+        - Import, the Unity side
+        - The result is there but looks wrong
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Asset type
+      multiple: true
+      options:
+        - SkeletalMesh
+        - AnimSequence
+        - BlendSpace or Montage
+        - StaticMesh
+        - Material or Material Instance
+        - Texture
+        - Level
+        - Landscape or Terrain
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what you got. A screenshot of Unreal next to Unity helps more than any description.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The headless log
+      description: From the Console tab, or the full file under `Library/UE2Unity/` in your Unity project. Paste the part around the failure.
+      render: text
+  - type: textarea
+    id: manifest
+    attributes:
+      label: The manifest entry
+      description: One entry from `Library/UE2Unity/staging/<Project>/manifest.json`, for the asset that failed. Not the whole file.
+      render: json
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before posting
+      options:
+        - label: I have not attached any asset I do not own.
+          required: true

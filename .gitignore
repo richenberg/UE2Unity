@@ -3,13 +3,27 @@
 Thumbs.db
 .vs/
 .idea/
+.vscode/
 *.csproj
 *.sln
+*.user
+*.userprefs
 
-# Python
+# Python (Unreal runs Tools~/ue with its own interpreter)
 __pycache__/
 *.pyc
 
-# Local test data
+# Unity, in case the repo is ever opened as a project
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+
+# Local test data and conversion staging
 /TestData/
 staging/
+
+# Illustrator leftovers
+*.ai.bak

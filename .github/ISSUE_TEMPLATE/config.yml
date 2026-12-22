@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask in Discord
+    url: https://discord.gg/y8JbC4UEYw
+    about: Questions, help with a conversion, and everything that is not a bug.
+  - name: Documentation
+    url: https://github.com/richenberg/UE2Unity/blob/main/docs/README.md
+    about: How each pipeline converts, what was verified, what is still open.

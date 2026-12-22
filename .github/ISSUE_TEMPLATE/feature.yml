@@ -1,0 +1,29 @@
+name: Convert something it does not convert yet
+description: An Unreal feature you need on the Unity side.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Blueprint and AnimBlueprint logic, Niagara, cloth, groom and Level
+        Sequences are out of scope on purpose. This tool converts data, not
+        behaviour. Everything else is open.
+  - type: textarea
+    id: feature
+    attributes:
+      label: What Unreal feature
+      description: Name it as Unreal names it, so it can be found in the API.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Which of your assets use it
+      description: And what breaks today without it.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What the Unity side should look like
+      description: The URP equivalent you have in mind, if you know one.
