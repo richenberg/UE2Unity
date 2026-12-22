@@ -22,9 +22,18 @@ want, and it lands organised under `Assets/UE2Unity/`.
 **[Documentation](docs/README.md)**&nbsp; ·&nbsp;
 **[Discord](https://discord.gg/y8JbC4UEYw)**
 
-<!-- Screenshots go here once the window and a converted map are captured:
-<img src="docs/shots/window.png" alt="The UE2Unity window inside the Unity Editor" width="88%">
--->
+<table>
+<tr>
+<td width="33%"><img src="docs/images/window-1-project.png" alt="Step 1: choosing the Unreal project, each one tagged with the engine version it needs"></td>
+<td width="33%"><img src="docs/images/window-2-assets.png" alt="Step 2: the asset tree mirroring /Game, with type filters and counts"></td>
+<td width="33%"><img src="docs/images/window-3-options.png" alt="Step 3: the conversion options applied to every selected asset"></td>
+</tr>
+<tr>
+<td align="center"><sub><b>1. Project</b> — found for you, engine version checked</sub></td>
+<td align="center"><sub><b>2. Assets</b> — the registry as a tree, filtered by type</sub></td>
+<td align="center"><sub><b>3. Options</b> — rig, root motion, notifies, dependencies</sub></td>
+</tr>
+</table>
 
 </div>
 

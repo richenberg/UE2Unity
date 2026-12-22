@@ -7,6 +7,9 @@ Side-by-side shots used in the README and in the docs.
 | `demomap-before-after-unreal.png` | Dreamscape **DemoMap**: Unity before the v22 import, Unity after it, and the Unreal original, same camera. |
 | `demomap-bridge-ivy-before-after.png` | The same map's bridge: the ivy was taking the colour of the ground under it (importer v21 and older) and is green again in v22. |
 | `demomap-unity.png` / `demomap-unreal-reference.png` | The two full frames the comparison is cut from. |
+| `window-1-project.png` | The wizard's first step: the projects it found, each tagged with the engine version it needs and whether that version is installed. |
+| `window-2-assets.png` | The second step: the Asset Registry as a tree mirroring `/Game`, with the type filters and per-folder counts. |
+| `window-3-options.png` | The third step: destination folder, rig type, root motion, notifies and dependencies. |
 
 How a shot is taken: open the converted scene, render from a fixed camera into an
 **ARGBHalf** render texture with `allowHDR` (a plain ARGB32 target clips the scene before the
