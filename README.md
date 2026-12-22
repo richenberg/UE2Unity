@@ -30,7 +30,7 @@ want, and it lands organised under `Assets/UE2Unity/`.
 
 > **Check what you are allowed to move.** Marketplace and Fab assets usually let
 > you convert them for your own project but not redistribute them. This tool
-> converts; what you do with the result is on you.
+> converts. What you do with the result is on you.
 
 ## What it does
 
@@ -165,7 +165,7 @@ with the conversion rules, what was verified and what is still open, and
 
 <div align="center">
 
-<sub>MIT licensed. Unreal Engine and Unity are trademarks of their respective owners;
-this project is not affiliated with Epic Games or Unity Technologies.</sub>
+<sub>MIT licensed. Unreal Engine and Unity are trademarks of their respective owners.
+This project is not affiliated with Epic Games or Unity Technologies.</sub>
 
 </div>

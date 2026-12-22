@@ -22,10 +22,12 @@ The package as it stands after the first three phases.
 - **Scan and export** (`scan.py`, `export.py`): Asset Registry to
   `registry.json`, selected assets to FBX and PNG plus a versioned
   `manifest.json`. Dependencies are pulled in automatically.
-- **Animation**: SkeletalMesh with Humanoid avatars, validated on 16 skeletons
-  including the UE4 and UE5 Mannequin; AnimSequence with root motion; notifies
-  as `AnimationEvent`; curves as clip curves; BlendSpace as a 1D or 2D
-  BlendTree; Montage sections as events.
+- **Animation**:
+  - SkeletalMesh with Humanoid avatars, validated on 16 skeletons, the UE4 and
+    UE5 Mannequin among them.
+  - AnimSequence with root motion.
+  - Notifies as `AnimationEvent` and curves as clip curves.
+  - BlendSpace as a 1D or 2D BlendTree, Montage sections as events.
 - **Meshes and materials**: static meshes with UCX hulls as colliders,
   URP Lit materials built from Material Instance parent plus overrides,
   roughness to smoothness, ORM/RMA/MSR repacked, normal green channel flipped,

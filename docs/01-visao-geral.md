@@ -16,7 +16,7 @@ Versões em que a ferramenta foi desenvolvida e testada:
 | Unreal (origem) | 5.8 |
 | Unity (destino) | 6000.4.4f1, URP 17.4 |
 
-A Unreal é localizada sozinha (ver `03-arquitetura.md`); o `.uproject` de origem e o
+A Unreal é localizada sozinha (ver `03-arquitetura.md`). O `.uproject` de origem e o
 projeto Unity de destino são escolhidos na janela da ferramenta, em qualquer pasta.
 
 O projeto de origem usado nos testes é um projeto em branco com várias animações do Fab.

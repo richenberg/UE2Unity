@@ -17,8 +17,8 @@ Open an [issue](../../issues/new/choose) and include:
 - **Unreal version** and **Unity version**, exactly, plus the URP version.
 - **What asset type** failed: AnimSequence, SkeletalMesh, Material Instance,
   Level, and so on.
-- **The headless log.** The Console tab in the window shows it live; the full
-  file is under `Library/UE2Unity/` in your Unity project.
+- **The headless log.** The Console tab in the window shows it live, and the
+  full file is under `Library/UE2Unity/` in your Unity project.
 - **The manifest entry** for the asset that failed, from
   `Library/UE2Unity/staging/<Project>/manifest.json`. One entry is enough, not
   the whole file.
