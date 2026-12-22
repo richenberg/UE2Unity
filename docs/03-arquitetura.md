@@ -63,6 +63,16 @@ O schema é versionado: qualquer mudança incompatível incrementa `version`.
 ## Localizar a Unreal
 Ordem de busca:
 1. `EngineAssociation` do `.uproject`.
-2. `C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat`.
-3. Registro do Windows.
-4. Caminho manual nas Preferences.
+2. `C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat` (launcher
+   antigo).
+3. `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl` (launcher novo, o
+   da aba Develop): uma instalação por linha, `artifactId` `UE_<versão>`.
+4. Registro do Windows: `HKCU\SOFTWARE\Epic Games\Unreal Engine\Builds`,
+   lido via `reg.exe` porque `Microsoft.Win32.Registry` não existe no perfil
+   .NET Standard.
+5. `C:\ProgramData\Epic\UnrealEngine\Install.ini`, seção `[Installations]`.
+6. Caminho manual nas Preferences.
+
+Nas fontes 3 e 5 o `EngineAssociation` pode ser um GUID em vez de uma versão;
+quando nenhuma chave bate, a versão em `Engine/Build/Build.version` de cada
+raiz registrada decide.

@@ -4,6 +4,13 @@ Notable changes to UE2Unity. Based on [Keep a Changelog](https://keepachangelog.
 
 ## [Unreleased]
 
+### Fixed
+- The engine is found again under the new Epic launcher (the one with the
+  Develop tab), which no longer writes `LauncherInstalled.dat`: installs are
+  now also read from `installations.jsonl`, the `Unreal Engine\Builds`
+  registry key and `Install.ini`, and an association that is a GUID is matched
+  against each root's `Build.version`.
+
 ### Added
 - Published the repository: README, license, contributing guide, issue and
   pull request templates, brand assets.
